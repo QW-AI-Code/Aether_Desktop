@@ -722,6 +722,11 @@ impl AetherController {
                 crate::profile::TransportBackend::TorPsiphon => {
                     Some("Tor \u{2192} Psiphon".to_string())
                 }
+                // ۱.۸.۰: نشستِ لنترن برچسبِ خودش را از `custom_display` می‌گیرد.
+                crate::profile::TransportBackend::Lantern => Some("Lantern".to_string()),
+                crate::profile::TransportBackend::LanternPsiphon => {
+                    Some("Lantern \u{2192} Psiphon".to_string())
+                }
             };
             if label.is_some() {
                 return label;
@@ -874,6 +879,10 @@ impl AetherController {
             self.profile.backend.tor_mode() == Some(crate::profile::TorMode::Only) || tor_reverse;
         // <<< AETHER-APP-PATCH tor-aether-fast-path
         let fingerprint = kind == Prep::Plan && !tor_only;
+        // 1.6.0 (#151): the MASQUE server names are tested on THIS network in
+        // parallel with the fingerprint, before the first rung is launched.
+        let sni_profile = (kind == Prep::Plan && !tor_reverse).then(|| self.profile.clone());
+        let sni_dir = self.data_dir.clone();
         if tor_only && kind == Prep::Plan {
             DiagnosticsLog::i(
                 TAG,
@@ -934,6 +943,12 @@ impl AetherController {
                 // while Cloudflare QUIC was filtered. Conflating them made Smart
                 // Auto classify the network as UDP-blocked and always lead with
                 // MASQUE.
+                let sni_probe = sni_profile.and_then(|p| {
+                    std::thread::Builder::new()
+                        .name("aether-sni-preflight".into())
+                        .spawn(move || crate::sni_rotation::prepare(&p, &sni_dir))
+                        .ok()
+                });
                 let fp = if fingerprint {
                     // 1.5.0 (mobile 1.7.0): QUIC Version-Negotiation probe to the
                     // MASQUE gateways themselves, in parallel with the others.
@@ -953,6 +968,9 @@ impl AetherController {
                 } else {
                     smart_auto::NetFingerprint::default()
                 };
+                if let Some(h) = sni_probe {
+                    let _ = h.join();
+                }
                 *slot.lock() = Some(PrepOutcome {
                     fingerprint: fp,
                     blocked: None,
@@ -1888,8 +1906,10 @@ impl AetherController {
             if let Some(g) = self.guard.as_mut() {
                 g.release_for_reconnect();
             }
-        } else if let Some(mut g) = self.guard.take() {
-            g.release();
+        } else if let Some(g) = self.guard.take() {
+            // 1.8.0: the firewall/policy cleanup runs off this thread so the UI
+            // shows "Disconnected" at once; the next engage() waits for it.
+            leakguard::release_in_background(g);
         }
         self.webrtc_leak = None;
         self.share.stop();
@@ -2009,6 +2029,8 @@ impl AetherController {
 
     /// شکست یک پله → پلهٔ بعدی نردبان؛ تمام‌شدن نردبان → Failed با پیام روشن.
     fn advance_or_fail(&mut self, why: &str) {
+        // 1.6.0 (#151): the next MASQUE / MIM / Gool attempt uses the next SNI.
+        crate::sni_rotation::failed();
         if let Some(s)=self.smart_plus.as_mut(){s.failed(&self.data_dir);}
         self.custom_trace("advance_or_fail",why);
         DiagnosticsLog::w(TAG, &format!("{why} — tearing down this attempt."));
@@ -2598,6 +2620,8 @@ impl AetherController {
                             crate::smart_plus::memory::remember(&self.data_dir, &key, id, crate::custom::now_millis());
                         }
                         self.smart_plus=None;
+                        // 1.6.0 (#151): real data crossed the tunnel — remember its SNI here.
+                        crate::sni_rotation::verified(&self.data_dir);
                         self.set_state(ConnectionState::Connected, "");
                         // ۱.۴.۰ — به‌روزرسانیِ هفتگیِ فهرست‌ها، از داخلِ همین تونل، روی ترد پس‌زمینه.
                         crate::smart_lists::refresh_if_due(
@@ -2812,6 +2836,14 @@ impl AetherController {
         self.custom_trace("fail",why);
         DiagnosticsLog::e(TAG, why);
         self.cleanup_native(true);
+        // 1.6.0 (#47): this is the FINAL failure — no reconnect follows, so the
+        // kill switch has nothing left to protect. Its firewall rule used to stay
+        // behind and silently cut the whole PC off the internet.
+        if let Some(mut g) = self.guard.take() {
+            g.release();
+        }
+        leakguard::clear_kill_switch();
+        DiagnosticsLog::i(TAG, "Kill switch released after the final failure - the network works without the VPN again.");
         // AETHER-APP-PATCH custom-configs: پروفایلِ کاربر برمی‌گردد.
         self.custom_end();
         self.error = Some(why.to_string());

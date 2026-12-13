@@ -792,6 +792,9 @@ impl AetherProcess {
             // یا بودجهٔ fast_endpoint_only) حاملِ داخلِ تور را پس نزند.
             .envs(self.upstream_env())
             // <<< AETHER-APP-PATCH tor-reverse-latch
+            // 1.6.0 (#151): نامِ فعلیِ فهرستِ SNI برای MASQUE / MIM / Gool؛ بعد از
+            // محیطِ پروفایل تا همان `AETHER_MASQUE_SNI` را جایگزین کند.
+            .envs(if self.psiphon_only_run(profile) { std::collections::BTreeMap::new() } else { crate::sni_rotation::engine_env(profile) })
             // Core 2.4.0 (upstream, unmodified) sizes its own endpoint scan from
             // `--scan` and has no rung-budget variable; the ladder in
             // `smart_auto.rs` sizes every rung to fit that scan instead.
@@ -808,6 +811,17 @@ impl AetherProcess {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
+        // ۱.۸.۰ (همان نسخه) — Psiphon Conduit: فقط وقتی سایفون خودش مستقیم به
+        // شبکه‌اش می‌رسد (`--psiphon-only` بی upstream، مثلِ `Psiphon → Config`).
+        // هسته هیچ پروتکلِ in-proxy پیشنهاد نمی‌دهد؛ این روکش (همان `--psiphon-config`
+        // خودِ هسته) اجازه می‌دهد تا نیمِ تلاش‌ها از دستگاهِ داوطلبان (WebRTC) بگذرد.
+        // پشتِ یک هاپ (Aether/Tor/Lantern/Config → Psiphon) دست نمی‌خورد: UDP ندارد.
+        if self.psiphon_only_run(profile) && self.upstream_socks.is_none() && profile.upstream.trim().is_empty() {
+            if let Some(path) = conduit_overlay(&self.working_dir) {
+                cmd.env("AETHER_PSIPHON_CONFIG", &path);
+                DiagnosticsLog::i("engine", "Psiphon reaches its network directly: Conduit (in-proxy volunteers) is ON.");
+            }
+        }
         // معادل ویندوزیِ اینکه در اندروید فرآیند headless است: پنجرهٔ کنسول
         // نباید جلوی کاربر بالا بیاید.
         //
@@ -1314,3 +1328,14 @@ mod gateway_cache_tests {
 // <<< AETHER-APP-FIX forget-a-gateway-that-failed-its-proof
 
 fn spawn_probe_drain<R:std::io::Read+Send+'static>(reader:R,ready:std::sync::Arc<crate::readiness::Readiness>){std::thread::spawn(move||{for line in BufReader::new(reader).lines().map_while(Result::ok){ready.ingest(&line);DiagnosticsLog::d("smart+-engine",&crate::custom::process::redact(&line));}});}
+
+/// ۱.۸.۰ — روکشِ Conduit برای `--psiphon-config` هسته. `LimitTunnelProtocols`ِ
+/// خالی برای psiphon-tunnel-core یعنی «بدون محدودیت»، پس پروتکل‌های in-proxy هم
+/// مجازند؛ احتمالِ انتخابشان نصف است و ترجیحی ندارند.
+fn conduit_overlay(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    let path = dir.join("psiphon-conduit.json");
+    let body = r#"{"InproxyTunnelProtocolSelectionProbability":0.5,"InproxyTunnelProtocolPreferProbability":0.0,"LimitTunnelProtocols":[]}"#;
+    std::fs::create_dir_all(dir).ok()?;
+    std::fs::write(&path, body).ok()?;
+    Some(path)
+}

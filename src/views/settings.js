@@ -59,6 +59,7 @@ const VALUE_LABEL = {
   AETHER: 'Aether', AETHER_PSIPHON: 'Aether \u2192 Psiphon',
   TOR: 'Tor', AETHER_TOR: 'Aether \u2192 Tor',
   TOR_PSIPHON: 'Tor \u2192 Psiphon', TOR_AETHER: 'Tor \u2192 Aether',
+  LANTERN: 'Lantern', LANTERN_PSIPHON: 'Lantern \u2192 Psiphon',
   SMART: 'Smart', MASQUE: 'MASQUE', WIREGUARD: 'WireGuard', GOOL: 'WARP\u00d72', MIM: 'MASQUE\u00d72',
   OFF: 'Off', LIGHT: 'Light', FIREWALL: 'Firewall', BALANCED: 'Balanced',
   GFW: 'GFW', AGGRESSIVE: 'Aggressive',

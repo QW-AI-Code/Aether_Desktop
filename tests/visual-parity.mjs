@@ -37,7 +37,7 @@ try {
      if(cmd==='set_profile'){Object.assign(profile,args.profile||args.patch||{});return {...profile}}
      if(cmd==='get_snapshot')return {state:'DISCONNECTED',detail:'Tap to connect',protocol:'SMART',latencyMs:null,uptimeSecs:0,rxBytes:0,txBytes:0}
      if(cmd==='core_caps')return {zeroTrust:true,routing:true,customDns:true,upstream:true,routeSniff:true,tor:true,coreVersion:'2.4.0'}
-     if(cmd==='news_state')return {version:'1.5.0',suppressed:'1.5.0'}
+     if(cmd==='news_state')return {version:'1.6.0',suppressed:'1.6.0'}
      if(cmd==='ai_snapshot')return {gate:'NO_KEY',gateCode:'NO_KEY',hasKey:false,messages:[],models:[],probe:{state:'IDLE'}}
      if(cmd==='cc_state'||cmd==='cc_select')return cc
      if(cmd==='cc_ping_all')return {results:configs.map((c,i)=>({id:c.id,ms:150+i*30}))}
@@ -78,7 +78,7 @@ try {
   await page.$eval('[data-key="protocol"]',el=>el.scrollIntoView({block:'center'}));await shot('protocol')
   await page.evaluate(()=>document.querySelector('main').scrollTop=0)
   await click('[data-open="backend"]');await new Promise(r=>setTimeout(r,350))
-  assert.deepEqual(await page.$$eval('[data-key="backend"] .seg__text',es=>es.map(e=>e.textContent)),['Aether','Aether → Psiphon','Tor','Aether → Tor','Tor → Psiphon','Tor → Aether'])
+  assert.deepEqual(await page.$$eval('[data-key="backend"] .seg__text',es=>es.map(e=>e.textContent)),['Aether','Aether → Psiphon','Tor','Aether → Tor','Tor → Psiphon','Tor → Aether','Lantern','Lantern → Psiphon'])
   await shot('backend-sheet');await page.keyboard.press('Escape')
   await open('transport');assert.equal(await page.$$eval('[data-key="verifyConnection"]',es=>es.length),0);await shot('transport')
   for(const id of ['dns','apps','safety','zerotrust']) {

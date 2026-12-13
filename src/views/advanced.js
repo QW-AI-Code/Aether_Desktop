@@ -29,6 +29,9 @@ const BACKENDS = [
   ['AETHER_TOR', 'Aether \u2192 Tor'],
   ['TOR_PSIPHON', 'Tor \u2192 Psiphon'],
   ['TOR_AETHER', 'Tor \u2192 Aether'],
+  // 1.8.0 (same version): Lantern, appended like the Tor modes were.
+  ['LANTERN', 'Lantern'],
+  ['LANTERN_PSIPHON', 'Lantern \u2192 Psiphon'],
 ]
 
 // توضیحِ زیرِ انتخابگر، برای هر بک‌اند جدا — پورت از `backendHelp` موبایل.
@@ -43,6 +46,8 @@ const BACKEND_HELP = {
   TOR: 'Tor alone, without the Aether tunnel. Your exit is a Tor exit node and your traffic passes three relays, which is the slowest and the most private of the modes. Tor has to reach the Tor network by itself here, so it uses bridges when it is blocked.',
   AETHER_TOR: 'Two hops: Aether connects first, then Tor is built INSIDE that tunnel. The network you are on sees only Aether\u2019s obfuscated transport, never Tor \u2014 so this is the mode to use where Tor is blocked. Your exit is a Tor exit node.',
   TOR_PSIPHON: 'Three hops: Tor first, then Psiphon dialled through it. Your exit IP is Psiphon\u2019s, reached from a Tor address, so sites that block Tor exit nodes open again while your own address stays behind Tor. The slowest mode.',
+  LANTERN: 'Lantern alone, without the Aether tunnel. Lantern\u2019s open-source core finds its own free servers (no account, no server to enter) and reaches them through its own anti-censorship fetcher. Your exit is a Lantern server. The first connect can take a few minutes. Experimental.',
+  LANTERN_PSIPHON: 'Two hops: Lantern connects first, then Psiphon is dialled through it. Your exit IP is Psiphon\u2019s, and the network you are on sees only Lantern. Use it where Psiphon cannot get out by itself. Experimental.',
   TOR_AETHER: 'The reverse chain: Tor first, then the Aether tunnel built INSIDE it. Your exit is a WARP address \u2014 the same as plain Aether \u2014 but the network you are on sees only Tor, and cannot tell that a VPN tunnel exists at all. Use it where Cloudflare/WARP itself is blocked or throttled but Tor still gets through. Carries normal UDP, unlike the Tor-exit modes.',
 }
 
@@ -381,6 +386,55 @@ function listArea(label, key, values, placeholder, hint) {
 }
 
 // =============================================================================
+//  1.6.0 (#151) — فهرستِ نام سرور MASQUE (SNI). همان فهرست‌های `sni_rotation.rs`؛
+//  سمتِ Rust دوباره پاک‌سازی می‌کند، این‌جا فقط برای نمایش و ذخیرهٔ تمیز است.
+// =============================================================================
+export const SNI_DEFAULTS = ['chatgpt.com', 'www.chatgpt.com', 'chat.openai.com', 'speed.cloudflare.com', 'www.speedtest.net']
+export const SNI_SUGGESTED = [
+  'chatgpt.com', 'www.chatgpt.com', 'chat.openai.com', 'ws.chatgpt.com', 'android.chat.openai.com',
+  'tcr9i.chat.openai.com', 'chess.com', 'cloudflareinsights.com', 'grok.com', 'elsevier.com',
+  'app.hubspot.com', 'ilovepdf.com', 'tgju.org', 'hcaptcha.com', 'github.com', 'sciencedirect.com',
+  'researchgate.net', 'hyundai.com', 'verizon.com', 'scopus.com', 'sourceforge.net', 'speedtest.net',
+  'npmjs.com', 'tandfonline.com', 'speedtest.org', 'speed.cloudflare.com', 'www.speedtest.net',
+]
+const SNI_MAX = 64
+export function isSniName(raw) {
+  const v = String(raw || '').trim().toLowerCase()
+  if (!v || v.length > 253 || !v.includes('.')) return false
+  const labels = v.split('.')
+  if (labels.some((l) => !l || l.length > 63)) return false
+  if (labels.every((l) => /^[0-9]+$/.test(l))) return false
+  return labels.every((l) => /^[a-z0-9-]+$/.test(l) && !l.startsWith('-') && !l.endsWith('-'))
+}
+const sniTokens = (raw) => String(raw || '').split(/[\s,;]+/).map((x) => x.trim().replace(/\.+$/, '').toLowerCase()).filter(Boolean)
+/** نام‌های معتبر، بی‌تکرار، به ترتیبِ کاربر. */
+export function parseSniList(raw) {
+  return [...new Set(sniTokens(raw).filter(isSniName))].slice(0, SNI_MAX)
+}
+export const invalidSniEntries = (raw) => [...new Set(sniTokens(raw).filter((x) => !isSniName(x)))]
+function masqueSniGroup(p) {
+  const text = typeof p.masqueSniList === 'string' ? p.masqueSniList : SNI_DEFAULTS.join('\n')
+  return `
+    <div class="scard-group" id="v16-sni">
+      ${groupCaption(t('MASQUE server name (SNI)'))}
+      <div class="sethub__card scard scard--fields">
+        <section class="field">
+          <span class="field__label">${t('Server names to try, one per line')}</span>
+          <textarea class="input input--area ltr" dir="ltr" data-key="masqueSniList"
+            placeholder="${SNI_DEFAULTS.join('&#10;')}">${escHtml(text)}</textarea>
+          <span class="field__hint" id="sni-hint"></span>
+          <div class="sni-actions">
+            <button type="button" class="btn" id="sni-add-suggested">${t('Add suggested names')}</button>
+            <button type="button" class="btn" id="sni-restore">${t('Restore defaults')}</button>
+          </div>
+          <span class="field__hint" id="sni-status"></span>
+        </section>
+      </div>
+      ${groupFooter(t('Example: chatgpt.com, speed.cloudflare.com, www.speedtest.net, each on its own line. Before connecting the names are tested on this network; blocked ones move to the end, a failed attempt tries the next name, and the name that really carried traffic is remembered for each network.'))}
+    </div>`
+}
+
+// =============================================================================
 //  >>> AETHER-APP-PATCH connection-page-a1-a2 (1.3.0)
 //  صفحهٔ «اتصال» مطابق a1/a2 موبایل (`ConnectionPage` در SettingsScreen.kt):
 //    * گروه «بک‌اند شبکه»: یک کارت با دو ردیفِ انتخاب (بک‌اند، کشور خروجی) که
@@ -559,18 +613,22 @@ const SECTIONS = {
   // connection-page-a1-a2: چیدمانِ a2 — دو گروهِ کارت‌دار، ردیف‌های برگه‌ای و کاشی‌ها.
   connection: (p) => {
     const backend = p.backend || 'AETHER'
-    const external = ['AETHER_PSIPHON', 'TOR_PSIPHON'].includes(backend)
+    const external = ['AETHER_PSIPHON', 'TOR_PSIPHON', 'LANTERN_PSIPHON'].includes(backend)
     const torExit = usesTor(backend) && !torReverse(backend)
     const exitSummary = torExit
       ? t('Tor chooses its own exit node, and a new one per circuit. No setting can pin it to a country.')
       : external
         ? t('Psiphon treats this as a hard region filter. If it cannot establish there, the app retries automatically with an automatic exit.')
-        : t('Aether/WARP chooses its own anycast exit.')
+        : backend === 'LANTERN'
+          ? t('Lantern chooses its own server; no setting can pin it to a country.')
+          : t('Aether/WARP chooses its own anycast exit.')
     // بدون تونل WARP (دو حالتِ تنها-تور) پروتکل، اسکن و نسخهٔ IP بی‌معنی‌اند.
-    const noWarp = backend === 'TOR' || backend === 'TOR_PSIPHON'
+    const lanternMode = backend === 'LANTERN' || backend === 'LANTERN_PSIPHON'
+    const noWarp = backend === 'TOR' || backend === 'TOR_PSIPHON' || lanternMode
     const protoNotes = [
       torReverse(backend) ? noteRow(t('Fixed to MASQUE over HTTP/2 in this mode. Tor carries TCP only and WARP\u2019s WireGuard endpoints answer on UDP alone, so the engine refuses WireGuard and WARP\u00d72 here.')) : '',
-      noWarp ? noteRow(t('There is no WARP tunnel in this mode: Tor carries the traffic by itself, so the protocol, scan mode and IP version are not used.')) : '',
+      noWarp && !lanternMode ? noteRow(t('There is no WARP tunnel in this mode: Tor carries the traffic by itself, so the protocol, scan mode and IP version are not used.')) : '',
+      lanternMode ? noteRow(t('There is no WARP tunnel in this mode: Lantern carries the traffic by itself, so the protocol, scan mode and IP version are not used.')) : '',
       noteRow(t('Smart tests WireGuard and MASQUE side by side, measures the ping and speed of every route that works, connects the best one and remembers it per network.'),
         `id="smart-note" ${p.protocol === 'SMART' && !noWarp && !torReverse(backend) ? '' : 'hidden'}`),
     ].join('')
@@ -619,7 +677,8 @@ const SECTIONS = {
           ${tileGrid(t('IP version'), 'ipVersion', IP_VERSIONS, p.ipVersion, { disabled: noWarp })}
         </div>
       </div>
-    </div>`
+    </div>
+    ${noWarp ? '' : masqueSniGroup(p)}`
   },
 
   // v13 — گروه تور، پورت از بخش Tor در SettingsScreen.kt. فقط وقتی رندر
@@ -753,7 +812,7 @@ const SECTIONS = {
   tls: (p) => `
     <div id="v24-tls">
     <h3 class="view__subtitle">${t('Server names (SNI)')}</h3>
-    ${textField(t('MASQUE server name'), 'masqueSni', p.masqueSni, 'www.cloudflare.com', { hint: t('The name the MASQUE handshakes put in their ClientHello. Empty = core default.') })}
+    ${textField(t('MASQUE server name'), 'masqueSni', p.masqueSni, 'chatgpt.com', { hint: t('The name the MASQUE handshakes put in their ClientHello. Tried before the list in Settings > Connection. Empty = use that list (default chatgpt.com).') })}
     ${textField(t('API address'), 'apiAddress', p.apiAddress, '203.0.113.5:443', { hint: t('Send the calls to the WARP API to this IP or name instead of the default. Empty = default.') })}
     ${textField(t('API server name (SNI)'), 'apiSni', p.apiSni, 'example.com', { hint: t('The server name the ClientHello of those API calls sends.') })}
     ${textField(t('API host'), 'apiHost', p.apiHost, 'api.cloudflareclient.com', { hint: t('The HTTP host of those API calls.') })}
@@ -879,8 +938,51 @@ export function renderAdvanced(sections) {
   }
   upstreamNote()
 
+  // 1.6.0 (#151): راهنمای زنده و دکمه‌های فهرستِ SNI.
+  const sniHint = () => {
+    const el = root.querySelector('#sni-hint')
+    const area = root.querySelector('[data-key="masqueSniList"]')
+    if (!el || !area) return
+    const bad = invalidSniEntries(area.value)
+    const ok = parseSniList(area.value)
+    el.classList.toggle('field__hint--error', bad.length > 0)
+    el.textContent = bad.length
+      ? t('Not a server name, ignored: {0}').replace('{0}', bad.slice(0, 3).join(', '))
+      : ok.length
+        ? t('{0} names. Before connecting they are tested on this network; blocked ones move to the end and a failed attempt tries the next one.').replace('{0}', String(ok.length))
+        : t('The list is empty, so the default names are used (chatgpt.com first).')
+  }
+  const sniStatus = () => {
+    const el = root.querySelector('#sni-status')
+    if (!el) return Promise.resolve()
+    return invoke('masque_sni_status').then((st) => {
+      const lines = [st?.verified
+        ? t('Verified on this network: {0}').replace('{0}', st.verified)
+        : t('No name has been verified on this network yet.')]
+      if (st?.blocked?.length) lines.push(t('Blocked on this network (tried last): {0}').replace('{0}', st.blocked.slice(0, 5).join(', ')))
+      el.textContent = lines.join(' \u2022 ')
+    })
+  }
+  const sniSet = async (text) => {
+    const area = root.querySelector('[data-key="masqueSniList"]')
+    await saveProfile({ masqueSniList: text })
+    if (area) area.value = text
+    sniHint()
+  }
+  root.querySelector('#sni-add-suggested')?.addEventListener('click', () => {
+    const area = root.querySelector('[data-key="masqueSniList"]')
+    const merged = [...new Set([...parseSniList(area ? area.value : ''), ...SNI_SUGGESTED])].slice(0, SNI_MAX)
+    sniSet(merged.join('\n')).catch(() => {})
+  })
+  root.querySelector('#sni-restore')?.addEventListener('click', () => {
+    sniSet(SNI_DEFAULTS.join('\n')).catch(() => {})
+  })
+  sniHint()
+  sniStatus().catch(() => {})
+
   root.querySelectorAll('.input').forEach((i) => {
     i.addEventListener('input', () => {
+      if (i.dataset.key === 'masqueSniList') sniHint()
       if (i.dataset.key === 'upstream') upstreamNote()
       // ۱.۵.۰: بررسیِ زندهٔ توکنِ عضویت زیرِ همان فیلد.
       if (i.dataset.key === 'accessToken') ztTokenCheck(root, i.value).catch(() => {})
@@ -894,6 +996,14 @@ export function renderAdvanced(sections) {
       // `torBridgeLines` هم چندخطی است ولی در پروفایل یک رشتهٔ واحد می‌ماند —
       // همان‌طور که در موبایل هست، چون سَنیتایزرِ سمت Rust خط‌به‌خط پارس و
       // اعتبارسنجی می‌کند و شکستنِ آن به آرایه، آن اعتبارسنجی را دور می‌زد.
+      // 1.6.0 (#151): فهرستِ SNI یک رشتهٔ چندخطیِ تمیز می‌ماند (خالی = پیش‌فرض).
+      if (key === 'masqueSniList') {
+        const clean = parseSniList(i.value).join('\n')
+        await saveProfile({ masqueSniList: clean })
+        i.value = clean
+        sniHint()
+        return
+      }
       let value = LIST_KEYS.includes(key)
         ? i.value.split('\n').map((x) => x.trim()).filter(Boolean)
         : key === 'torBridgeLines'

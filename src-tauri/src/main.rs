@@ -70,6 +70,8 @@ mod smart_routes;
 mod state;
 mod store;
 mod sysproxy;
+// 1.6.0 (#151): فهرستِ نام سرور MASQUE (SNI) — تست، چرخش و حافظهٔ هر شبکه.
+mod sni_rotation;
 mod tor_bootstrap;
 mod zt_signin;
 mod zt_web;
@@ -282,7 +284,7 @@ async fn preset_export_save(window: tauri::WebviewWindow, app: State<'_, AppStat
     let text=preset_export(app)?;
     let owner=window.hwnd().map(|h|h.0 as isize).unwrap_or(0);
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(path)=savedialog::pick_save_path(owner,"Aether-1.5.0-profile.json")? else { return Ok(None) };
+        let Some(path)=savedialog::pick_save_path(owner,"Aether-1.6.0-profile.json")? else { return Ok(None) };
         std::fs::write(&path,text.as_bytes()).map_err(|e|format!("Could not save the file: {e}"))?;
         Ok(path.file_name().map(|n|n.to_string_lossy().into_owned()))
     }).await.map_err(|e|e.to_string())?
@@ -522,7 +524,7 @@ const NEWS_SUPPRESSED_KEY: &str = "news.suppressed";
 /// version must not change, but the notice gained the Smart brain, the smart
 /// connection gate and the chain-diagram fix; a new revision shows it once more,
 /// also to users who ticked «دیگر این پیام را نمایش نده» for the first text.
-const NEWS_REVISION: &str = " r3";
+const NEWS_REVISION: &str = "";
 
 fn news_version() -> String {
     format!("{}{}", env!("CARGO_PKG_VERSION"), NEWS_REVISION)
@@ -1523,6 +1525,7 @@ fn main() {
             webrtc_leak_test,
             about_info,
             core_caps,
+            sni_rotation::masque_sni_status,
             ai_snapshot,
             get_ui_lang,
             set_ui_lang,
@@ -1557,6 +1560,13 @@ fn main() {
             zt_login_code_dismiss,
             smart_list_counts,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Aether");
+        .build(tauri::generate_context!())
+        .expect("error while running Aether")
+        // 1.6.0 (#47): closing the app must not leave the kill-switch firewall
+        // rule behind; process exit does not run `LeakGuard::drop`.
+        .run(|_app, event| {
+            if let tauri::RunEvent::Exit = event {
+                leakguard::release_on_exit();
+            }
+        });
 }

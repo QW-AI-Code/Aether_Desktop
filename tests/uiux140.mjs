@@ -40,7 +40,7 @@ try {
      if(cmd==='set_profile'){Object.assign(profile,args.profile||args.patch||{});return {...profile}}
      if(cmd==='get_snapshot')return {state:'DISCONNECTED',detail:'Tap to connect',protocol:'SMART',latencyMs:null,uptimeSecs:0,rxBytes:0,txBytes:0}
      if(cmd==='core_caps')return {zeroTrust:true,routing:true,customDns:true,upstream:true,routeSniff:true,tor:true,coreVersion:'2.4.0'}
-     if(cmd==='news_state')return {version:'1.5.0',suppressed:'1.5.0'}
+     if(cmd==='news_state')return {version:'1.6.0',suppressed:'1.6.0'}
      if(cmd==='ai_snapshot')return {gate:'NO_KEY',gateCode:'NO_KEY',hasKey:false,messages:[],models:[],probe:{state:'IDLE'}}
      if(cmd==='cc_state'||cmd==='cc_select')return cc
      if(cmd==='cc_tab_delete'){

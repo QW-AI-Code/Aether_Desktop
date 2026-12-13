@@ -30,7 +30,10 @@
 #>
 param(
   [Parameter(Mandatory = $true)][string]$Arch,
-  [string]$Version = 'lyrebird-0.6.1',
+  # 1.6.0: 'latest' = the newest release tag upstream; the build falls back to
+  # $Fallback when that tag cannot be fetched or does not build.
+  [string]$Version = 'latest',
+  [string]$Fallback = 'lyrebird-0.6.1',
   [string]$Repo = 'https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird.git'
 )
 
@@ -51,6 +54,36 @@ if (-not (Get-Command go -ErrorAction SilentlyContinue)) {
   Skip 'No Go toolchain on this runner - SKIPPING lyrebird.'
 }
 
+# 1.6.0: upstream changed its tag names (`lyrebird-0.8.1`, then plain `0.9.0`),
+# so a pinned name breaks silently the day the next tag drops the prefix. Every
+# candidate is tried in each of its spellings.
+function TagForms([string]$ref) {
+  $v = $ref -replace '^lyrebird-', '' -replace '^v', ''
+  @($ref, "lyrebird-$v", $v, "v$v") | Select-Object -Unique
+}
+function LatestTag {
+  $tags = (git ls-remote --tags --refs $Repo 2>$null) | ForEach-Object { ($_ -split 'refs/tags/')[-1] }
+  $best = $null; $bestVer = $null
+  foreach ($t in $tags) {
+    $v = $t -replace '^lyrebird-', '' -replace '^v', ''
+    if ($v -notmatch '^\d+\.\d+\.\d+$') { continue }
+    $ver = [version]$v
+    if (-not $bestVer -or $ver -gt $bestVer) { $best = $t; $bestVer = $ver }
+  }
+  $best
+}
+
+$primary = $Version
+if ($Version -eq 'latest' -or -not $Version) {
+  $primary = LatestTag
+  if ($primary) { Write-Host "==> [pt] newest lyrebird tag upstream: $primary" }
+  else { Write-Host "==> [pt] could not list lyrebird tags; using the fallback $Fallback" }
+}
+$candidates = @()
+if ($primary) { $candidates += TagForms $primary }
+$candidates += TagForms $Fallback
+$candidates = $candidates | Select-Object -Unique
+
 # پوشهٔ موقت: روی راناکِ گیت‌هاب `RUNNER_TEMP` هست، ولی وقتی کسی این اسکریپت
 # را دستی روی ماشین خودش اجرا می‌کند نیست — و `Join-Path $null` آن‌وقت یک
 # صفحهٔ خطای سرخ می‌دهد و بعدش `git clone` با مقصدِ خالی صدا می‌شود.
@@ -58,34 +91,41 @@ $tmpBase = @($env:RUNNER_TEMP, $env:TEMP, $env:TMPDIR) |
            Where-Object { $_ -and $_.Trim() } |
            Select-Object -First 1
 if (-not $tmpBase) { $tmpBase = [System.IO.Path]::GetTempPath() }
-$src = Join-Path $tmpBase 'lyrebird'
-if (-not (Test-Path $src)) {
-  Write-Host "==> [pt] cloning lyrebird $Version"
-  git clone --quiet --depth 1 --branch $Version $Repo $src
-  if ($LASTEXITCODE -ne 0) { Skip "Could not fetch lyrebird $Version." }
-}
-$rev = (git -C $src rev-parse --short HEAD) 2>$null
-Write-Host "    lyrebird revision: $rev"
 
 # GOARCH از معماری بیلد — ویندوز ۳۲بیتی همان 386 است.
 $goarch = if ($Arch -eq 'x86') { '386' } else { 'amd64' }
 
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 $target = Join-Path $out 'lyrebird.exe'
-
-Push-Location $src
-try {
-  $env:GOOS = 'windows'
-  $env:GOARCH = $goarch
-  $env:CGO_ENABLED = '0'
-  Write-Host "==> [pt] building lyrebird (GOOS=windows GOARCH=$goarch)"
-  # -s -w: بدون سمبل و DWARF، مثل بقیهٔ باینری‌های منتشرشده.
-  go build -trimpath -ldflags '-s -w' -o $target ./cmd/lyrebird
-  if ($LASTEXITCODE -ne 0) { Skip 'lyrebird build failed (upstream Go change?).' }
+$built = $null
+$rev = ''
+foreach ($ref in $candidates) {
+  $src = Join-Path $tmpBase "lyrebird-src-$ref"
+  if (-not (Test-Path (Join-Path $src '.git'))) {
+    Remove-Item $src -Recurse -Force -ErrorAction SilentlyContinue
+    Write-Host "==> [pt] cloning lyrebird $ref"
+    git clone --quiet --depth 1 --branch $ref $Repo $src 2>$null
+    if ($LASTEXITCODE -ne 0) { Write-Host "    tag $ref not found - next form"; continue }
+  }
+  $rev = (git -C $src rev-parse --short HEAD) 2>$null
+  Write-Host "    lyrebird revision: $rev"
+  Push-Location $src
+  try {
+    $env:GOOS = 'windows'
+    $env:GOARCH = $goarch
+    $env:CGO_ENABLED = '0'
+    Write-Host "==> [pt] building lyrebird $ref (GOOS=windows GOARCH=$goarch)"
+    # -s -w: بدون سمبل و DWARF، مثل بقیهٔ باینری‌های منتشرشده.
+    Remove-Item $target -Force -ErrorAction SilentlyContinue
+    go build -trimpath -ldflags '-s -w' -o $target ./cmd/lyrebird
+    $ok = ($LASTEXITCODE -eq 0) -and (Test-Path $target)
+  }
+  finally { Pop-Location }
+  if ($ok) { $built = $ref; break }
+  Write-Host "::warning::[pt] lyrebird $ref did not build (Go toolchain too old?) - trying the next candidate"
 }
-finally { Pop-Location }
-
-if (-not (Test-Path $target)) { Skip 'lyrebird build produced no binary.' }
+if (-not $built) { Skip "No lyrebird candidate could be fetched and built ($($candidates -join ', '))." }
+$Version = $built
 
 # نامِ فایل باید دقیقاً `lyrebird.exe` باشد: هستهٔ ۲.۰.۰ در هر پوشهٔ جست‌وجو
 # اول `<name>.exe` و بعد `<name>` را می‌بیند (bridges.rs:241) و همین یک

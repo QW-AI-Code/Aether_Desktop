@@ -25,6 +25,9 @@ export const BACKEND_CHAINS = {
   AETHER_TOR: ['AETHER', 'TOR'],
   TOR_PSIPHON: ['TOR', 'PSIPHON'],
   TOR_AETHER: ['TOR', 'AETHER'],
+  // 1.8.0 (same version): Lantern, a first hop of its own (mobile ChainBuilderPolicy parity).
+  LANTERN: ['LANTERN'],
+  LANTERN_PSIPHON: ['LANTERN', 'PSIPHON'],
 }
 
 const BASE_CHAINS = {
@@ -108,12 +111,13 @@ export function currentChain(backend, customOn, mode) {
   return customOn ? (modeChain(mode) || ['CONFIG']) : (BACKEND_CHAINS[backend || 'AETHER'] || ['AETHER'])
 }
 
-const CORE_NAME = { CONFIG: 'Config', AETHER: 'Aether', PSIPHON: 'Psiphon', TOR: 'Tor' }
+const CORE_NAME = { CONFIG: 'Config', AETHER: 'Aether', PSIPHON: 'Psiphon', TOR: 'Tor', LANTERN: 'Lantern' }
 const CORE_DESC = {
   CONFIG: 'Your own V2Ray / Xray / NapsternetV server',
   AETHER: 'Cloudflare WARP or MASQUE, with Smart mode and anti-DPI',
   PSIPHON: 'Psiphon network, exit country automatic or chosen',
   TOR: 'Tor network, bridges when it is blocked',
+  LANTERN: 'Lantern network, free servers it finds itself',
 }
 
 function role(i, n) {
@@ -166,7 +170,9 @@ export function renderChainBuilder({ panel, openRow, refresh }) {
 
   function focusCore(core) {
     if (core === 'CONFIG') { openRow('custom'); return }
-    const target = core === 'AETHER'
+    const target = core === 'LANTERN'
+      ? panel.querySelector('[data-key="backend"]')
+      : core === 'AETHER'
       ? panel.querySelector('[data-key="protocol"]')
       : core === 'TOR'
         ? panel.querySelector('#v20-tor')

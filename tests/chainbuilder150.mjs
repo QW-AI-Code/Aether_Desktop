@@ -5,9 +5,9 @@ src = src.replace(/^import .*$/gm, '').replace(/export function renderChainBuild
 const mod = await import('data:text/javascript,' + encodeURIComponent(src + '\nconst t=(s)=>s;'))
 const { allChains, options, complete, target, modeChain, MODES, BACKEND_CHAINS, currentChain, lengthNeedsConfig } = mod
 const assert = (c, m) => { if (!c) { console.error('FAIL', m); process.exit(1) } }
-assert(allChains().length === 21, 'all chains = 6 + 15 ' + allChains().length)
+assert(allChains().length === 23, 'all chains = 8 + 15 ' + allChains().length)
 for (const c of allChains()) { const tg = target(c); assert(tg, 'target ' + c); if (tg.mode) assert(modeChain(tg.mode).join() === c.join(), 'mode ' + c); else assert(BACKEND_CHAINS[tg.backend].join() === c.join(), 'backend ' + c) }
-assert(options([], 1, 0).sort().join() === 'AETHER,CONFIG,TOR', 'opts1')
+assert(options([], 1, 0).sort().join() === 'AETHER,CONFIG,LANTERN,TOR', 'opts1')
 assert(options(['CONFIG'], 2, 1).sort().join() === 'AETHER,PSIPHON,TOR', 'opts2')
 assert(complete(['TOR'], 3, ['TOR', 'AETHER']).join() === 'TOR,AETHER,CONFIG', 'complete')
 assert(target(['PSIPHON']) === null, 'psiphon alone')

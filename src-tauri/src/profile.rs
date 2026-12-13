@@ -121,6 +121,13 @@ pub enum TransportBackend {
     AetherTor,
     TorPsiphon,
     TorAether,
+    /// ۱.۸.۰ (همان نسخه) — لنترن: هستهٔ متن‌بازِ Lantern (radiance، `novpn`) به‌صورتِ
+    /// `engine\lantern\lantern.exe`، با یک شنوندهٔ SOCKS5/HTTP روی loopback. کاربر هیچ
+    /// سروری وارد نمی‌کند: لنترن خودش کاربرِ رایگان می‌سازد و سرورهایش را پیدا می‌کند.
+    /// نشست با همان ماشینِ «کانفیگِ سفارشی» اجرا می‌شود (`state_custom.rs`): `Lantern`
+    /// مثل SOLO و `LanternPsiphon` مثل `Config → Psiphon`.
+    Lantern,
+    LanternPsiphon,
 }
 
 /// ۱.۲.۵ (هستهٔ ۲.۰.۰) — پورت ۱:۱ از `TransportBackend.kt::TorMode`.
@@ -192,6 +199,7 @@ impl TransportBackend {
     pub fn tor_mode(self) -> Option<TorMode> {
         match self {
             TransportBackend::Aether | TransportBackend::AetherPsiphon => None,
+            TransportBackend::Lantern | TransportBackend::LanternPsiphon => None,
             TransportBackend::AetherTor => Some(TorMode::Chain),
             TransportBackend::Tor | TransportBackend::TorPsiphon => Some(TorMode::Only),
             TransportBackend::TorAether => Some(TorMode::Reverse),
@@ -210,7 +218,12 @@ impl TransportBackend {
     /// هویتی برای ثبت. رابط کاربری آن سطرها را بر مبنای همین خاموش می‌کند، نه
     /// بر مبنای نام بک‌اند.
     pub fn uses_warp(self) -> bool {
-        self.tor_mode() != Some(TorMode::Only)
+        self.tor_mode() != Some(TorMode::Only) && !self.is_lantern()
+    }
+
+    /// ۱.۸.۰ — دو حالتِ لنترن، که اولین هاپشان فرآیندِ خودِ لنترن است.
+    pub fn is_lantern(self) -> bool {
+        matches!(self, TransportBackend::Lantern | TransportBackend::LanternPsiphon)
     }
 
     /// پورت SOCKS5 محلی‌ای که **خروجیِ خط لولهٔ تمام‌شده** است.
@@ -265,6 +278,10 @@ impl TransportBackend {
             TransportBackend::TorAether => {
                 "Tor → Aether (the tunnel goes out through tor; exit = WARP edge)"
             }
+            TransportBackend::Lantern => "Lantern alone (lantern.exe; exit = a Lantern server)",
+            TransportBackend::LanternPsiphon => {
+                "Lantern → Psiphon (psiphon dials out through lantern; exit = Psiphon server)"
+            }
         }
     }
 
@@ -286,6 +303,8 @@ impl TransportBackend {
             TransportBackend::AetherTor => Some("Aether \u{2192} Tor"),
             TransportBackend::TorPsiphon => Some("Tor \u{2192} Psiphon"),
             TransportBackend::TorAether => Some("Tor \u{2192} Aether"),
+            TransportBackend::Lantern => Some("Lantern"),
+            TransportBackend::LanternPsiphon => Some("Lantern \u{2192} Psiphon"),
         }
     }
 }
@@ -455,6 +474,12 @@ fn default_auto_select() -> bool {
     true
 }
 
+/// 1.6.0 (#151): the default MASQUE server-name list, one per line. Kept here
+/// (not in `sni_rotation.rs`) so `profile.rs` stays self-contained for the
+/// `tests/rust-port` crate, which includes this file without the Tauri parts.
+pub const DEFAULT_MASQUE_SNI_LIST: &str =
+    "chatgpt.com\nwww.chatgpt.com\nchat.openai.com\nspeed.cloudflare.com\nwww.speedtest.net";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ConnectionProfile {
@@ -573,6 +598,11 @@ pub struct ConnectionProfile {
     pub api_sni: String,
     pub api_host: String,
     pub masque_sni: String,
+    /// 1.6.0 (#151): نام‌های سرور MASQUE که به ترتیب امتحان می‌شوند، هر خط یکی.
+    /// خالی = فهرستِ پیش‌فرض (`chatgpt.com` اول). `masque_sni` بالا (تنظیمات
+    /// پیشرفتهٔ TLS) اگر پر باشد همچنان اول امتحان می‌شود. سمتِ موتور از
+    /// `crate::sni_rotation::engine_env` می‌رسد، نه از `tls24_env`.
+    pub masque_sni_list: String,
     pub tls_ciphers: String,
     pub tls13_ciphers: String,
     pub tls_groups: String,
@@ -734,6 +764,7 @@ impl Default for ConnectionProfile {
             api_sni: String::new(),
             api_host: String::new(),
             masque_sni: String::new(),
+            masque_sni_list: DEFAULT_MASQUE_SNI_LIST.to_string(),
             tls_ciphers: String::new(),
             tls13_ciphers: String::new(),
             tls_groups: String::new(),

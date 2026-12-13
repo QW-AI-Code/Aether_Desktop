@@ -2,12 +2,12 @@
 # بازرسی روی خودِ ZIP، از حالت استخراج‌شده — نه روی پوشهٔ کاری.
 # چیزی که تحویل می‌شود همین است، پس همین سنجیده می‌شود.
 #
-# استفاده:  bash scripts/verify-package.sh [path/to/Aether_Windows_V1.5.0.zip]
+# استفاده:  bash scripts/verify-package.sh [path/to/Aether_Windows_V1.6.0.zip]
 #   مسیرِ ZIP از آرگومانِ اول یا متغیرِ AETHER_ZIP می‌آید (پیش‌فرض:
-#   dist/Aether_Windows_V1.5.0.zip کنارِ ریشهٔ مخزن). پوشهٔ بالاییِ ZIP خودکار
+#   dist/Aether_Windows_V1.6.0.zip کنارِ ریشهٔ مخزن). پوشهٔ بالاییِ ZIP خودکار
 #   پیدا می‌شود؛ هیچ مسیرِ ثابتی از محیطِ دیگری فرض نمی‌شود.
 set -u
-EXPECT_VERSION="1.5.0"
+EXPECT_VERSION="1.6.0"
 EXPECT_CORE="2.4.0"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ZIP="${1:-${AETHER_ZIP:-$REPO_ROOT/dist/Aether_Windows_V${EXPECT_VERSION}.zip}}"
@@ -191,11 +191,11 @@ for f in README.md README.fa.md release-notes.md .github/release-notes.md; do
   fi
   have "$f" 'Aether Core 2.4.0' "$f: هستهٔ 2.4.0 را معرفی می‌کند"
 done
-have README.md "## What's new in 1.5.0" 'README.md: بخشِ ۱.۵.۰ هست'
+have README.md "## What's new in 1.6.0" 'README.md: بخشِ ۱.۶.۰ هست'
 have README.fa.md 'تازه‌های نسخهٔ ویندوز ۱.۳.۰' 'README.fa.md: بخشِ ۱.۳.۰ هست'
 have README.fa.md 'تازه‌های نسخهٔ ویندوز ۱.۵.۰' 'README.fa.md: بخشِ ۱.۵.۰ هست'
-have release-notes.md '# Aether Desktop 1.5.0' 'release-notes.md: تیترِ ۱.۵.۰'
-have .github/release-notes.md '# Aether Desktop 1.5.0' '.github/release-notes.md: تیترِ ۱.۵.۰'
+have release-notes.md '# Aether Desktop 1.6.0' 'release-notes.md: تیترِ ۱.۶.۰'
+have .github/release-notes.md '# Aether Desktop 1.6.0' '.github/release-notes.md: تیترِ ۱.۶.۰'
 have release-notes.md 'Tor → Psiphon' 'release-notes: رفعِ برچسبِ SMART نوشته شده'
 # هیچ سندی نباید نسخهٔ ۱.۲.۵ را «نسخهٔ فعلی» معرفی کند.
 if grep -qE '^# Aether Desktop 1\.2\.5' README.md release-notes.md .github/release-notes.md; then
@@ -485,7 +485,7 @@ sys.exit(0 if max(rung - reserve, floor) >= turbo else 1)
 PY
 
 echo "── مورد ۱۴ (۱.۴.۰): هستهٔ Aether 2.4.0 و overlay ثبت‌شده و هویتِ موتور"
-[ "$(tr -d '\r\n' < PATCHLEVEL)" = "1.5.0" ] && ok "PATCHLEVEL = 1.5.0" || bad "PATCHLEVEL = $(cat PATCHLEVEL 2>/dev/null)"
+[ "$(tr -d '\r\n' < PATCHLEVEL)" = "1.6.0" ] && ok "PATCHLEVEL = 1.6.0" || bad "PATCHLEVEL = $(cat PATCHLEVEL 2>/dev/null)"
 if python3 scripts/check-core-pristine.py >/dev/null 2>&1; then
   ok "core: baseline + reviewed hash-locked mobile overlay"
 else bad "core: native/aether با مانیفستِ آپ‌استریم نمی‌خواند"; fi
@@ -522,6 +522,14 @@ have src-tauri/src/engine.rs 'fn native_tor(' 'مسیرهای تورِ رسمی 
 have scripts/stage-tor.ps1 '1e4de9a4f1d99b8f40b5e0c75f3dcc3ea51b0aeab040d48fd23881e9fa94979a' 'دایجستِ بستهٔ i686 (x86) پین شده'
 have scripts/stage-tor.ps1 'i686' 'استیجِ تور معماری x86 را می‌شناسد'
 have scripts/stage-tor.ps1 '231dad6b9cb401a54c260db7046965ef04e4f72ff071b140d423fb5da281ab1e' 'دایجستِ بستهٔ رسمیِ تور پین شده'
+have scripts/stage-tor.ps1 "\$Version = '16.0.4'" '1.6.0: تور 16.0.4 نسخهٔ اول است'
+have scripts/stage-tor.ps1 'a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9' 'دایجستِ رسمیِ تور 16.0.4 (x86_64) پین شده'
+have scripts/stage-tor.ps1 '321a3a27026edbf40d0576515ea0c133b9848e36dd0e4c0e3c318d1704ce9db9' 'دایجستِ رسمیِ تور 16.0.4 (i686) پین شده'
+have scripts/stage-tor.ps1 "\$FallbackVersion = '15.0.23'" 'تور 15.0.23 پشتیبان می‌ماند'
+have src-tauri/src/sni_rotation.rs 'pub const DEFAULT_SNI: &str = "chatgpt.com";' '#151: پیش‌فرضِ SNI همان chatgpt.com است'
+have src-tauri/src/state.rs 'leakguard::clear_kill_switch();' '#47: قاعدهٔ کیل‌سوییچ پس از شکستِ نهایی پاک می‌شود'
+have src-tauri/src/main.rs 'leakguard::release_on_exit();' '#47: قاعدهٔ کیل‌سوییچ هنگامِ بستن پاک می‌شود'
+have src-tauri/src/diagnostics.rs 'let ok = ok && !(leak.leaking && enforced);' '#46: WebRTC بدونِ فایروالِ فعال اتصالِ سالم را رد نمی‌کند'
 
 # ۳) بک‌اندِ ذخیره‌شده یک بار به Aether برمی‌گردد.
 v=$(grep -m1 'pub const SETTINGS_REV' src-tauri/src/profile.rs | sed 's/.*=\s*//; s/;.*//' | tr -d ' ')

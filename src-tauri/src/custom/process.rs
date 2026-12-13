@@ -53,6 +53,22 @@ const PROXY_VARS: [&str; 8] = [
     "no_proxy",
 ];
 
+/// ۱.۸.۰ — هستهٔ لنترن (radiance با برچسبِ `novpn` + راه‌اندازِ `native/lantern`).
+#[cfg(windows)]
+pub const LANTERN_FILENAME: &str = "lantern.exe";
+#[cfg(not(windows))]
+pub const LANTERN_FILENAME: &str = "lantern";
+/// بار اول لنترن کاربرِ ناشناس می‌سازد و تنظیماتش را از راهِ fronting می‌گیرد.
+pub const LANTERN_START_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// باینریِ نصب‌شدهٔ لنترن: `<پوشهٔ برنامه>\engine\lantern\lantern.exe`.
+pub fn locate_lantern(install_dir: &Path, working_dir: &Path) -> Option<PathBuf> {
+    [install_dir, working_dir]
+        .iter()
+        .map(|d| d.join("engine").join("lantern").join(LANTERN_FILENAME))
+        .find(|p| p.is_file())
+}
+
 /// باینریِ نصب‌شده: `<پوشهٔ برنامه>\engine\xray\xray.exe`.
 pub fn locate(install_dir: &Path, working_dir: &Path) -> Option<PathBuf> {
     [install_dir, working_dir]
@@ -255,6 +271,57 @@ impl XrayProcess {
             config_path,
             port,
             tag: tag.to_string(),
+        })
+    }
+
+    /// ۱.۸.۰ — لنترن زیرِ همان نظارتِ Xray: بی‌کنسول، داخلِ Job Object، بی
+    /// متغیرهای پراکسی، فقط روی `127.0.0.1:port`. شنونده وقتی باز می‌شود که لنترن
+    /// واقعاً وصل شده است (radiance شنونده را با بالا آمدنِ تونل می‌سازد)، پس
+    /// [`XrayProcess::ready`] همان معنا را دارد.
+    pub fn start_lantern(binary: &Path, data_dir: &Path, port: u16) -> Result<XrayProcess, String> {
+        let run_dir = data_dir.join("lantern");
+        std::fs::create_dir_all(&run_dir).map_err(|e| format!("lantern folder: {e}"))?;
+        let logs = run_dir.join("logs");
+        let _ = std::fs::create_dir_all(&logs);
+        let mut cmd = Command::new(binary);
+        cmd.arg("-listen")
+            .arg(format!("127.0.0.1:{port}"))
+            .arg("-data")
+            .arg(&run_dir)
+            .arg("-logs")
+            .arg(&logs)
+            .arg("-locale")
+            .arg("fa-IR")
+            .current_dir(&run_dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for var in PROXY_VARS {
+            cmd.env_remove(var);
+        }
+        #[cfg(windows)]
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("{LANTERN_FILENAME} could not be started: {e}"))?;
+        let tree = crate::procguard::KillTree::adopt(&child, LANTERN_FILENAME);
+        if let Some(out) = child.stdout.take() {
+            drain(out);
+        }
+        if let Some(err) = child.stderr.take() {
+            drain(err);
+        }
+        DiagnosticsLog::i(
+            TAG,
+            &format!("Spawned {LANTERN_FILENAME} (pid {}) listening on 127.0.0.1:{port}", child.id()),
+        );
+        Ok(XrayProcess {
+            child,
+            _tree: tree,
+            // Lantern has no config file of ours; nothing to delete on stop.
+            config_path: run_dir.join(".aether-lantern-none"),
+            port,
+            tag: "lantern".to_string(),
         })
     }
 

@@ -1,6 +1,17 @@
-# Current release: Aether Desktop 1.5.0
+# Current release: Aether Desktop 1.6.0
 
 Core: 2.4.0. Ported from Aether Mobile **1.7.0** (connection reliability and the new Smart mode). Read [`release-notes.md`](release-notes.md) and [`docs/PORT_1.5.0_REPORT.fa.md`](docs/PORT_1.5.0_REPORT.fa.md) for what changed, why, and what was actually validated. NPVS supports authenticated v5 app-key/password exports; device-bound/attested exports are rejected. This source includes a reviewed core overlay; old pristine-core descriptions below are historical, not the current release status.
+
+## What's new in 1.6.0
+
+App version **1.6.0**, engine core **2.4.0** (unchanged). See [`release-notes.md`](release-notes.md).
+
+- **Lantern, a new connection mode (experimental):** Lantern's open-source core (radiance, GPL-3.0) runs inside the app like Psiphon and Tor, with **no server to enter**: it registers an anonymous free user and finds its own servers (free and uncapped in Iran). **How to use:** Settings → Connection → Network backend → **Lantern** or **Lantern → Psiphon** (or pick the `Lantern` node in the connection chain builder), then Connect. The first connect can take 1–3 minutes. If the CI could not build Lantern, the installer ships without `engine\lantern\lantern.exe` and the app says so; nothing else changes.
+- **Psiphon Conduit on:** whenever Psiphon connects by itself (*Psiphon → Config*), it may now use Conduit volunteers (in-proxy), which still get through where Psiphon's own servers are blocked. Chains with a hop in front of Psiphon are unchanged.
+- **MASQUE server name (SNI) list (#151):** default `chatgpt.com`; Settings → Connection → MASQUE server name (SNI), one name per line, with *Add suggested names* and *Restore defaults*. Names are tested on the current network before connecting (blocked ones go last), a failed MASQUE / MASQUE×2 / Gool attempt moves to the next name, and the name that carried real traffic is remembered per network.
+- **Kill switch (#47):** its firewall rule is removed after the final failure and on app exit.
+- **WebRTC (#46):** a healthy connection is no longer refused when Windows Firewall is off or another firewall is active.
+- **Components:** Tor 16.0.4 (fallback 15.0.23), lyrebird newest tag (fallback 0.6.1), Psiphon fork commit `2956a96` (fallback: previous pin; upstream 2.0.44 deliberately not used).
 
 ## What's new in 1.5.0
 

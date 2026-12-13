@@ -72,6 +72,10 @@ pub(super) struct CustomRun {
     /// The pending background run was triggered by a network change: apply its
     /// result with the eager threshold.
     auto_eager: bool,
+    /// ۱.۸.۰: این نشست لنترن است (`Lantern` / `Lantern → Psiphon`)، نه Xray.
+    lantern: bool,
+    /// فرصتِ باز شدنِ شنونده: Xray ۱۵ ثانیه، لنترن (بار اول) سه دقیقه.
+    start_timeout: Duration,
 }
 
 impl CustomRun {
@@ -93,6 +97,44 @@ fn backend_of(base: ChainBase) -> TransportBackend {
         ChainBase::AetherTor => TransportBackend::AetherTor,
         ChainBase::TorPsiphon => TransportBackend::TorPsiphon,
         ChainBase::TorAether => TransportBackend::TorAether,
+    }
+}
+
+/// ۱.۸.۰ — انتخابِ مصنوعیِ نشستِ لنترن: لنترن جای «کانفیگ» می‌نشیند و هیچ
+/// چیزی در انبارِ کانفیگ‌ها ذخیره نمی‌شود. `Lantern` = SOLO و
+/// `LanternPsiphon` = `Config → Psiphon` (سایفون از دلِ شنوندهٔ لنترن dial می‌کند).
+fn lantern_selection(backend: TransportBackend) -> CustomSelection {
+    let mode = if backend == TransportBackend::LanternPsiphon {
+        crate::custom::ChainMode::ConfigPsiphon
+    } else {
+        crate::custom::ChainMode::Solo
+    };
+    CustomSelection {
+        config: crate::custom::CustomConfig {
+            id: "aether-lantern".into(),
+            name: "Lantern".into(),
+            protocol: crate::custom::ConfigProtocol::Other,
+            format: crate::custom::ConfigFormat::Uri,
+            source: crate::custom::ConfigSource::Link,
+            outbound: "{}".into(),
+            raw: String::new(),
+            server: String::new(),
+            locked: true,
+            note: String::new(),
+            expires_at: 0,
+            mobile_only: false,
+            added_at: 0,
+        },
+        mode,
+    }
+}
+
+/// نامِ هاپِ اول در برچسب‌ها: `Lantern` یا برچسبِ کانفیگ.
+fn hop_label(run: &CustomRun) -> &'static str {
+    if run.lantern {
+        "Lantern"
+    } else {
+        run.sel.config.chain_label()
     }
 }
 
@@ -216,8 +258,12 @@ impl AetherController {
             let snapshot=crate::custom::store::snapshot();
             if snapshot.enabled {if let Some(id)=crate::custom::selection::cached_choice(&snapshot){crate::custom::store::update(|s|s.select(&id));}}
         }
-        let Some(sel) = crate::custom::store::selection() else {
-            return Ok(());
+        // ۱.۸.۰: کانفیگِ سفارشیِ روشن اولویت دارد (همان قاعدهٔ موبایل)؛ وگرنه
+        // بک‌اندِ لنترن همین ماشین را با لنترن به‌جای Xray اجرا می‌کند.
+        let (sel, lantern) = match crate::custom::store::selection() {
+            Some(sel) => (sel, false),
+            None if self.profile.backend.is_lantern() => (lantern_selection(self.profile.backend), true),
+            None => return Ok(()),
         };
         let cfg = &sel.config;
         if cfg.is_expired(crate::custom::now_millis()) {
@@ -232,7 +278,18 @@ impl AetherController {
             .ok()
             .and_then(|p| p.parent().map(Path::to_path_buf))
             .unwrap_or_else(|| self.data_dir.clone());
-        let Some(binary) = xproc::locate(&install_dir, &self.data_dir) else {
+        let located = if lantern {
+            xproc::locate_lantern(&install_dir, &self.data_dir)
+        } else {
+            xproc::locate(&install_dir, &self.data_dir)
+        };
+        if lantern && located.is_none() {
+            DiagnosticsLog::e(CTAG, "engine\\lantern\\lantern.exe is missing from this installation.");
+            return Err(anyhow::anyhow!(
+                "This build has no Lantern core (engine\\lantern\\lantern.exe). Pick another mode, or install a build whose release notes list Lantern."
+            ));
+        }
+        let Some(binary) = located else {
             DiagnosticsLog::e(CTAG, "engine\\xray\\xray.exe is missing from this installation.");
             return Err(anyhow::anyhow!(
                 "Custom configs need the bundled Xray core (engine\\xray\\xray.exe), which this installation is missing. Reinstall Aether."
@@ -240,7 +297,7 @@ impl AetherController {
         };
         let port = xproc::pick_port(&[]);
         let mode = sel.mode;
-        DiagnosticsLog::i(
+        if !lantern { DiagnosticsLog::i(
             CTAG,
             &format!(
                 "Custom config: {} ({}) — chain {} — Xray on 127.0.0.1:{port}",
@@ -248,7 +305,7 @@ impl AetherController {
                 cfg.format.name(),
                 mode.label(cfg.chain_label(), None)
             ),
-        );
+        ); }
         let mut run = CustomRun {
             sel,
             binary,
@@ -269,7 +326,15 @@ impl AetherController {
             trace_id: crate::custom::now_millis() as u64,
             trace_started: Instant::now(),
             auto_next: None,auto_slot:None,auto_basis:None,net_sig:None,net_check:None,auto_eager:true,
+            lantern,
+            start_timeout: if lantern { xproc::LANTERN_START_TIMEOUT } else { xproc::XRAY_START_TIMEOUT },
         };
+        if lantern {
+            DiagnosticsLog::i(CTAG, &format!("Lantern: {} — lantern.exe on 127.0.0.1:{port}", run.saved_backend.pipeline_label()));
+            // لنترن خودش مستقیم بیرون می‌رود (QUIC، IPv6، پورت‌های STUN): همان
+            // باریک‌سازیِ تور/Xray، تا بلوک‌های سیستم‌گسترده فقط روی مرورگرها بنشینند.
+            leakguard::set_custom_egress(true);
+        }
         // Xray که مستقیم بیرون می‌رود ممکن است سرورش روی پورتِ STUN یا IPv6
         // باشد؛ قاعدهٔ سیستم‌گسترده آن را هم می‌بست. همان باریک‌سازیِ تور.
         if run.placement() != ChainPlacement::Last {
@@ -353,6 +418,14 @@ impl AetherController {
         if let Some(old) = run.xray.take() {
             old.stop();
         }
+        // ۱.۸.۰: لنترن خودش شنونده و خروجی است؛ کانفیگِ Xray لازم نیست.
+        if run.lantern {
+            let x = XrayProcess::start_lantern(&run.binary, &self.data_dir, run.port)?;
+            run.xray = Some(x);
+            run.dial_via = None;
+            run.since = Instant::now();
+            return Ok(());
+        }
         // Mux فقط برای کانفیگی که پشتِ هاپِ کند (تور/سایفون) dial می‌شود: LAST
         // و پایه‌ای غیر از خودِ موتور. مستقیم (SOLO/FIRST) بی‌تغییر.
         let slow_hop = dial_via.is_some()
@@ -412,12 +485,19 @@ impl AetherController {
             return self.custom_resume();
         }
         self.custom_spawn(None).map_err(|e| anyhow::anyhow!(e))?;
+        let mut start_timeout = xproc::XRAY_START_TIMEOUT;
+        let mut lantern = false;
         if let Some(run) = self.custom.as_mut() {
             run.phase = Phase::Front;
+            start_timeout = run.start_timeout;
+            lantern = run.lantern;
         }
         self.effective_protocol = None;
-        self.deadline = Some(Instant::now() + xproc::XRAY_START_TIMEOUT + REACH_BUDGET);
-        self.set_state(ConnectionState::Connecting, "Starting the custom config…");
+        self.deadline = Some(Instant::now() + start_timeout + REACH_BUDGET);
+        self.set_state(
+            ConnectionState::Connecting,
+            if lantern { "Starting Lantern (the first start can take a few minutes)…" } else { "Starting the custom config…" },
+        );
         Ok(())
     }
 
@@ -555,6 +635,7 @@ impl AetherController {
     /// قدمِ Connecting برای فازهای Xray. `true` یعنی این تیک مصرف شد.
     pub(super) fn custom_poll(&mut self) -> bool {
         const NO_EXIT: &str = "The custom config opens no outbound connection. The server may be down or blocked on this network.";
+        const LANTERN_NO_EXIT: &str = "Lantern could not reach its network on this connection. Try Lantern → Psiphon, another mode, or another network.";
         enum Next {
             Wait,
             Fail(&'static str),
@@ -576,7 +657,11 @@ impl AetherController {
             let elapsed = run.since.elapsed();
             if phase == Phase::Front {
                 if !alive {
-                    Next::Fail("The custom config could not start: Xray exited. Check the config, or open the diagnostics log.")
+                    Next::Fail(if run.lantern {
+                        "Lantern exited while starting. Open the diagnostics log, or pick another mode."
+                    } else {
+                        "The custom config could not start: Xray exited. Check the config, or open the diagnostics log."
+                    })
                 } else if let Some(slot) = run.reach.clone() {
                     let verdict = slot.lock().take();
                     match verdict {
@@ -586,9 +671,9 @@ impl AetherController {
                             run.healthy_since = Some(Instant::now());
                             Next::FrontUp { port: run.port, solo: run.base().is_none() }
                         }
-                        Some(false) => Next::Fail(NO_EXIT),
-                        None if elapsed > xproc::XRAY_START_TIMEOUT + REACH_BUDGET + Duration::from_secs(5) => {
-                            Next::Fail(NO_EXIT)
+                        Some(false) => Next::Fail(if run.lantern { LANTERN_NO_EXIT } else { NO_EXIT }),
+                        None if elapsed > run.start_timeout + REACH_BUDGET + Duration::from_secs(5) => {
+                            Next::Fail(if run.lantern { LANTERN_NO_EXIT } else { NO_EXIT })
                         }
                         None => Next::Wait,
                     }
@@ -596,8 +681,12 @@ impl AetherController {
                     // 1.5.0 (same version): the custom front is always proven by a
                     // real request through it (smart gate) - no switch skips it.
                     Next::StartReach(run.port)
-                } else if elapsed > xproc::XRAY_START_TIMEOUT {
-                    Next::Fail("The custom config did not open its local port in time (Xray). Check the config, or open the diagnostics log.")
+                } else if elapsed > run.start_timeout {
+                    Next::Fail(if run.lantern {
+                        "Lantern could not reach its network on this connection. Try Lantern → Psiphon, another mode, or another network."
+                    } else {
+                        "The custom config did not open its local port in time (Xray). Check the config, or open the diagnostics log."
+                    })
                 } else {
                     Next::Wait
                 }
@@ -622,7 +711,12 @@ impl AetherController {
                 if let Some(run) = self.custom.as_mut() {
                     run.reach = Some(slot.clone());
                 }
-                self.set_state(ConnectionState::Connecting, "Smart gate: proving the custom config…");
+                // ۱.۸.۰: نشستِ لنترن «کانفیگِ سفارشی» نیست، پس متنِ خودش را دارد.
+                let lantern = self.custom.as_ref().map(|r| r.lantern).unwrap_or(false);
+                self.set_state(
+                    ConnectionState::Connecting,
+                    if lantern { "Smart gate: proving Lantern…" } else { "Smart gate: proving the custom config…" },
+                );
                 std::thread::Builder::new()
                     .name("aether-custom-reach".into())
                     .spawn(move || {
@@ -634,7 +728,7 @@ impl AetherController {
             Next::FrontUp { port, solo } => {
                 DiagnosticsLog::i(
                     CTAG,
-                    &format!("The custom config is up on 127.0.0.1:{port}; proceeding with the configured verification policy."),
+                    &format!("The first hop is up on 127.0.0.1:{port}; proceeding with the configured verification policy."),
                 );
                 if solo {
                     self.custom_finish_solo();
@@ -758,6 +852,8 @@ impl AetherController {
         if !self.profile.custom_auto_select {return false;}
         let Some(run)=self.custom.as_mut() else{return false;};
         if run.phase!=Phase::Running{return false;}
+        // ۱.۸.۰: لنترن کانفیگی در گروه ندارد که انتخابِ خودکار میانشان جابه‌جا کند.
+        if run.lantern{return false;}
         // ۱.۴.۰: در حالت‌های زنجیره‌ای (mode != SOLO) انتخابِ خودکار اجرا نمی‌شود.
         // سوییچِ خودکار زنجیره را از نو می‌ساخت (تور/سایفون/موتور ریست می‌شد) و
         // نشستِ جاافتاده از بین می‌رفت؛ ناظرِ سلامت (watchdog) همچنان فعال است.
@@ -831,7 +927,7 @@ impl AetherController {
 
     pub(super) fn custom_chain_label(&self) -> Option<String> {
         let run = self.custom.as_ref()?;
-        Some(run.sel.mode.label(run.sel.config.chain_label(), None))
+        Some(run.sel.mode.label(hop_label(run), None))
     }
 
     fn custom_transport(&self) -> Option<&'static str> {
@@ -846,7 +942,7 @@ impl AetherController {
     /// برچسبِ کارتِ اتصال برای نشستِ سفارشی.
     pub(super) fn custom_display(&self) -> Option<String> {
         let run = self.custom.as_ref()?;
-        Some(run.sel.mode.label(run.sel.config.chain_label(), self.custom_transport()))
+        Some(run.sel.mode.label(hop_label(run), self.custom_transport()))
     }
 
     /// شکل‌های کوتاه‌تر برای ردیفِ باریک (اولی همان برچسبِ کامل).
@@ -854,7 +950,7 @@ impl AetherController {
         let Some(run) = self.custom.as_ref() else {
             return Vec::new();
         };
-        run.sel.mode.compact_labels(run.sel.config.chain_label(), self.custom_transport())
+        run.sel.mode.compact_labels(hop_label(run), self.custom_transport())
     }
 
     /// `true` وقتی tor.exe این نشست از دلِ کانفیگِ سفارشی بیرون می‌رود

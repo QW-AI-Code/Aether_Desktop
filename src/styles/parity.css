@@ -46,6 +46,16 @@ html[dir="ltr"] .pick__chev { transform: none; }
 html[dir="rtl"] .view--advanced :is(.input, .field__hint, .field__label, .view__subtitle) { text-align: right; }
 /* Keep Latin values in logical order, even when their field is right-aligned. */
 .view--advanced .input.ltr { direction: ltr; unicode-bidi: isolate; }
+/* ریشهٔ راست‌چین‌شدنِ نام‌های SNI (و هر فیلد فنی دیگر) در فارسی: قاعدهٔ بالا
+   (`html[dir="rtl"] .view--advanced .input { text-align: right }`) از `.ltr`
+   قوی‌تر بود و متنِ LTR را به لبهٔ راست می‌چسباند. فیلدهای فنی (آدرس، پورت،
+   فهرست SNI) باید چپ‌چین و LTR بمانند؛ همین قاعده با ویژگیِ بالاتر آن را برمی‌گرداند. */
+html[dir="rtl"] .view--advanced :is(.input, textarea, input).ltr,
+html[dir="rtl"] :is(.input, textarea, input).ltr[dir="ltr"] {
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: left;
+}
 
 /* AI gate state remains visible through its bubble, not a near-invisible icon. */
 .aihint, .aihint.is-muted {

@@ -11,6 +11,21 @@ the very same `native/aether/aether/Cargo.lock`:
     url              2.5.8   -> 2.5.9     RUSTSEC-2026-0592
     cookie           0.18.2  -> 0.18.3    RUSTSEC-2026-0594
 
+1.6.0 (same version) adds the floors the mobile build has applied to this very
+lock file since (mobile 1.7.0 / 1.8.0 CI runs), so both editions ship the same
+engine dependencies:
+
+    rustls           0.23.43 -> 0.23.46   RUSTSEC-2026-0346/0347/0348/0349 (and 0285)
+    rustls-webpki    0.103.15 -> 0.103.16 RUSTSEC-2026-0382
+    webpki-roots     1.0.9   -> 1.0.10    RUSTSEC-2026-0381
+    zstd             0.14.0  -> 0.14.3    RUSTSEC-2026-0391 (moves zstd-safe/zstd-sys along)
+    ctutils          0.4.2   -> 0.4.4     RUSTSEC-2026-0385
+    serde_json       1.0.151 -> 1.0.157   RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659
+
+zstd-safe / zstd-sys are deliberately not listed on their own: the zstd update
+already raises them, and a second `--precise` on a version that the first update
+removed would fail.
+
 For every fix: only when a locked version is on the same semver line
 (`major.minor`) and below the floor, run
 
@@ -40,6 +55,12 @@ FIXES = [
     ("quinn-udp", (0, 5, 16)),
     ("url", (2, 5, 9)),
     ("cookie", (0, 18, 3)),
+    ("rustls", (0, 23, 46)),
+    ("rustls-webpki", (0, 103, 16)),
+    ("webpki-roots", (1, 0, 10)),
+    ("zstd", (0, 14, 3)),
+    ("ctutils", (0, 4, 4)),
+    ("serde_json", (1, 0, 157)),
 ]
 
 

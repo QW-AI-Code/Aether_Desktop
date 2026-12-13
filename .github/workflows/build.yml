@@ -89,10 +89,14 @@ env:
   RUST_BACKTRACE: 1
   AETHER_REPO: CluvexStudio/Aether
   # همان نسخه‌ای که مخزن اندروید به‌شکل psiphontunnel-2.0.39.aar حمل می‌کند.
-  PSIPHON_VERSION: 83aa73b9b982e7421e00117f5b0c5aceb5dda452
-  # همان تگی که `scripts/build-natives.sh` در مخزن اندروید پین می‌کند
-  # (LYREBIRD_REF)، تا ترابرِ هر دو سکو یکی باشد.
-  LYREBIRD_VERSION: lyrebird-0.6.1
+  # 1.6.0: سازگارترین کامیتِ fork (2956a96)؛ اگر نشد، پینِ قبلی. Psiphon 2.0.44
+  # عمداً نه: ترابرهای پشتِ CDN که Aether لازم دارد را ندارد.
+  PSIPHON_VERSION: 2956a96b56fe09b99e72a8eb4bed3e79d29e3543
+  PSIPHON_FALLBACK: 83aa73b9b982e7421e00117f5b0c5aceb5dda452
+  # همان قراردادی که `scripts/build-natives.sh` در مخزن اندروید دارد
+  # (LYREBIRD_REF): 1.6.0 — تازه‌ترین تگِ بالادست، و اگر نیامد/بیلد نشد 0.6.1.
+  LYREBIRD_VERSION: latest
+  LYREBIRD_FALLBACK: lyrebird-0.6.1
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -389,7 +393,7 @@ jobs:
       - name: Upload UI/UX evidence (web renderer with test IPC)
         uses: actions/upload-artifact@v4
         with:
-          name: Aether-UIUX-1.5.0-Web-QA
+          name: Aether-UIUX-1.6.0-Web-QA
           path: validation/uiux140/
           retention-days: 1
 
@@ -738,7 +742,7 @@ jobs:
 
       - name: Build Psiphon stage (psiphon-tunnel-core.exe)
         shell: pwsh
-        run: ./scripts/build-psiphon.ps1 -Arch '${{ matrix.arch }}' -Version '${{ env.PSIPHON_VERSION }}'
+        run: ./scripts/build-psiphon.ps1 -Arch '${{ matrix.arch }}' -Version '${{ env.PSIPHON_VERSION }}' -Fallback '${{ env.PSIPHON_FALLBACK }}'
 
       # ---- ترابرِ افزودنیِ تور: lyrebird ---------------------------------
       # بر خلاف استیج ۲ سایفون، این مرحله حق شکستن بیلد را ندارد و
@@ -789,10 +793,21 @@ jobs:
           Write-Host "==> xray staged: dist-engine/xray/xray.exe"
       # <<< AETHER-APP-PATCH custom-configs-xray
 
+      # 1.8.0 (same version): Lantern (radiance core, novpn build) for the
+      # Lantern and Lantern -> Psiphon modes. Pinned commit, see
+      # scripts/build-lantern.ps1. NEVER allowed to fail the release: the script
+      # skips with a warning when the upstream build breaks, and the app then
+      # reports a missing Lantern core for those two modes only.
+      - name: Build Lantern core (radiance, optional)
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: pwsh
+        run: ./scripts/build-lantern.ps1 -Arch '${{ matrix.arch }}'
+
       - name: Build pluggable transport (lyrebird, for Tor bridges)
         continue-on-error: true
         shell: pwsh
-        run: ./scripts/build-pt.ps1 -Arch '${{ matrix.arch }}' -Version '${{ env.LYREBIRD_VERSION }}'
+        run: ./scripts/build-pt.ps1 -Arch '${{ matrix.arch }}' -Version '${{ env.LYREBIRD_VERSION }}' -Fallback '${{ env.LYREBIRD_FALLBACK }}'
 
       # گامِ تست‌ها اینجا بود («عمداً بعد از ساخت موتور، چون tauri.conf.json
       # فایل‌های dist-engine را به‌عنوان resource لازم دارد»). حالا بالاتر و

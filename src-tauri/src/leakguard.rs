@@ -160,6 +160,9 @@ impl LeakGuard {
     /// یعنی لایهٔ فایروال نصب نمی‌شود و لایهٔ سیاست مرورگر — که ریشهٔ نشتی را
     /// می‌بندد — همچنان کار می‌کند، چون HKCU به Administrator نیاز ندارد.
     pub fn engage(profile: &ConnectionProfile) -> Self {
+        // ۱.۸.۰: آزادسازیِ پس‌زمینه‌ایِ قطعِ قبلی باید پیش از ساختنِ قاعدهٔ تازه
+        // تمام شده باشد، وگرنه حذفِ در-راه قاعدهٔ همین نشست را پاک می‌کرد.
+        wait_pending_release();
         // باقی‌ماندهٔ نشست قبلی هرگز نباید با قواعد جدید قاطی شود.
         delete_firewall_rules();
         delete_kill_switch_rules();
@@ -481,10 +484,60 @@ impl Drop for LeakGuard {
     }
 }
 
+/// 1.6.0 (#47): قاعدهٔ فایروالِ کلید قطع، بی‌قید و شرط پاک می‌شود — بعد از
+/// شکستِ **نهایی** اتصال (دیگر تلاشی در کار نیست که از آن محافظت شود) و هنگام
+/// بستن برنامه. پیش از این، قاعده بعد از شکست نهایی می‌ماند و کاربر بدون هیچ
+/// پیامی اینترنتش را از دست می‌داد تا ویندوز را ری‌استارت کند.
+pub fn clear_kill_switch() {
+    delete_kill_switch_rules();
+    *status_cell().lock() = GuardStatus::default();
+}
+
+// >>> AETHER-APP-FIX disconnect-without-waiting (1.8.0, same version)
+/// قطعِ اتصال منتظرِ `netsh` نمی‌ماند: هر حذفِ قاعده نیم تا دو ثانیه طول می‌کشد
+/// و رابط کاربری تا پایانش «در حال قطع» می‌ماند. گارد به یک رشتهٔ جدا سپرده
+/// می‌شود و وضعیت بلافاصله «قطع» می‌شود. درستی حفظ می‌شود چون هر مسیری که
+/// قاعده می‌سازد یا پاک می‌کند (`engage`، `purge_stale`، خروجِ برنامه) اول
+/// [`wait_pending_release`] را صدا می‌زند.
+static PENDING_RELEASE: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> =
+    std::sync::Mutex::new(None);
+
+pub fn release_in_background(mut guard: LeakGuard) {
+    wait_pending_release();
+    let handle = std::thread::Builder::new()
+        .name("aether-guard-release".into())
+        .spawn(move || guard.release())
+        .ok();
+    if handle.is_none() {
+        // The thread could not start: nothing else may own the rules, so the
+        // release runs here, exactly as it did before this change.
+        return;
+    }
+    *PENDING_RELEASE.lock().unwrap_or_else(|e| e.into_inner()) = handle;
+}
+
+pub fn wait_pending_release() {
+    let pending = PENDING_RELEASE.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(handle) = pending {
+        let _ = handle.join();
+    }
+}
+// <<< AETHER-APP-FIX disconnect-without-waiting
+
+/// 1.6.0 (#47): خروجِ برنامه — هر قاعده و سیاستی که این برنامه گذاشته برداشته
+/// می‌شود، چون `Drop` روی خروجِ فرایند تضمینی نیست.
+pub fn release_on_exit() {
+    wait_pending_release();
+    purge_stale();
+    *status_cell().lock() = GuardStatus::default();
+    DiagnosticsLog::i(TAG, "App exit: kill-switch and leak-guard firewall rules removed.");
+}
+
 /// پاک‌سازی باقی‌ماندهٔ یک کرش — در استارتاپ صدا زده می‌شود. فقط چیزی پاک
 /// می‌شود که نشانهٔ AetherLeakGuardManaged داشته باشد، پس سیاست سازمانی خود
 /// کاربر هرگز قربانی نمی‌شود.
 pub fn purge_stale() {
+    wait_pending_release();
     // دو `netsh` مستقل (نام‌های جدا) هم‌زمان؛ پیش از هر اتصالِ توری روی مسیرِ
     // Connect اجرا می‌شود و پشتِ هم چند ثانیه می‌گرفت.
     std::thread::scope(|scope| {
@@ -655,6 +708,55 @@ fn delete_kill_switch_rules() {
         format!("name={KILL_RULE}"),
     ];
     let _ = netsh(&argv);
+}
+
+/// 1.6.0 (#46): does Windows Firewall actually ENFORCE its rules right now?
+///
+/// `netsh … add rule` succeeds even while the firewall is switched off, or while
+/// a third-party firewall has taken over (Windows Firewall then reports OFF), so a
+/// kill-switch rule that exists is not proof that UDP is blocked. `Some(false)`
+/// = every profile is off; `None` = unknown (not Windows, netsh failed). The
+/// state values are the untranslated tokens ON / OFF on every Windows language.
+#[cfg(not(windows))]
+pub fn windows_firewall_on() -> Option<bool> {
+    None
+}
+
+#[cfg(windows)]
+pub fn windows_firewall_on() -> Option<bool> {
+    let mut cmd = Command::new(
+        std::path::Path::new(&std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()))
+            .join("System32")
+            .join("netsh.exe"),
+    );
+    cmd.args(["advfirewall", "show", "currentprofile", "state"]);
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let out = cmd.output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).to_ascii_uppercase();
+    let mut seen_on = false;
+    let mut seen_off = false;
+    for line in text.lines() {
+        match line.split_whitespace().last() {
+            Some("ON") => seen_on = true,
+            Some("OFF") => seen_off = true,
+            _ => {}
+        }
+    }
+    if seen_on {
+        Some(true)
+    } else if seen_off {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// 1.6.0 (#46): only an ENFORCED firewall layer can make a direct STUN answer
+/// mean "our protection failed". Without it (firewall off, another firewall,
+/// no administrator rights) the answer is a WebRTC exposure to warn about, not
+/// proof that the tunnel is broken.
+pub fn firewall_layer_enforced() -> bool {
+    status().firewall_rules > 0 && windows_firewall_on() != Some(false)
 }
 
 fn netsh(args: &[String]) -> bool {

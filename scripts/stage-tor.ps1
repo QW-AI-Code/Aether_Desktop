@@ -27,14 +27,25 @@
 #>
 
 param(
-  [string]$Version = '15.0.23',
+  # 1.6.0: Tor Expert Bundle 16.0.4 first; 15.0.23 stays as the fallback when
+  # 16.0.4 cannot be downloaded from either mirror. A digest MISMATCH is never a
+  # reason to fall back - it stops the build (see below).
+  [string]$Version = '16.0.4',
+  [string]$FallbackVersion = '15.0.23',
   [string]$Arch    = 'x64',
-  # دایجست به تفکیکِ معماری. هر دو از فایلِ امضاشدهٔ خودِ Tor
-  # (`sha256sums-signed-build.txt` در همان پوشهٔ انتشار) گرفته شده‌اند و با
-  # دانلودِ مستقل هم سنجیده شده‌اند.
-  [hashtable]$Sha256 = @{
-    'x64' = '231dad6b9cb401a54c260db7046965ef04e4f72ff071b140d423fb5da281ab1e'
-    'x86' = '1e4de9a4f1d99b8f40b5e0c75f3dcc3ea51b0aeab040d48fd23881e9fa94979a'
+  # دایجست به تفکیکِ نسخه و معماری، از فایلِ امضاشدهٔ خودِ Tor
+  # (`sha256sums-signed-build.txt` در همان پوشهٔ انتشار):
+  #   https://dist.torproject.org/torbrowser/16.0.4/sha256sums-signed-build.txt
+  #   tor-expert-bundle-windows-x86_64-16.0.4.tar.gz / tor-expert-bundle-windows-i686-16.0.4.tar.gz
+  [hashtable]$Digests = @{
+    '16.0.4' = @{
+      'x64' = 'a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9'
+      'x86' = '321a3a27026edbf40d0576515ea0c133b9848e36dd0e4c0e3c318d1704ce9db9'
+    }
+    '15.0.23' = @{
+      'x64' = '231dad6b9cb401a54c260db7046965ef04e4f72ff071b140d423fb5da281ab1e'
+      'x86' = '1e4de9a4f1d99b8f40b5e0c75f3dcc3ea51b0aeab040d48fd23881e9fa94979a'
+    }
   }
 )
 
@@ -58,13 +69,6 @@ $out  = Join-Path $root 'dist-engine/tor'
 # باینریِ ۶۴ بیتی در بستهٔ ۳۲ بیتی جا نگیرد.
 $slug = @{ 'x64' = 'x86_64'; 'x86' = 'i686' }[$Arch]
 if (-not $slug) { Skip "معماریِ ناشناخته: $Arch" }
-if (-not $Sha256.ContainsKey($Arch)) { Skip "برای $Arch دایجستِ پین‌شده‌ای ندارم." }
-$expected = $Sha256[$Arch]
-
-$asset = "tor-expert-bundle-windows-$slug-$Version.tar.gz"
-$tmp   = Join-Path ([System.IO.Path]::GetTempPath()) "aether-tor-$Version"
-New-Item -ItemType Directory -Force -Path $tmp | Out-Null
-$archive = Join-Path $tmp $asset
 
 # رفعِ ریشه‌ایِ شکستِ ۴ اکتبر ۲۰۲۶ (404 روی هر دو معماری):
 # dist.torproject.org فقط نسخه‌های جاری را نگه می‌دارد. با انتشارِ Tor Browser
@@ -74,14 +78,24 @@ $archive = Join-Path $tmp $asset
 # sha256sums-signed-build.txt همان آرشیو هم هست). پس اول dist (سریع‌تر)، بعد
 # آرشیو؛ دایجست در هر حال پایینِ همین بلوک سنجیده می‌شود، پس آینهٔ دوم هیچ
 # اعتمادِ تازه‌ای اضافه نمی‌کند.
+$fetched  = $false
+$failures = @()
+foreach ($candidateVersion in @($Version, $FallbackVersion) | Select-Object -Unique) {
+if (-not $Digests.ContainsKey($candidateVersion) -or -not $Digests[$candidateVersion].ContainsKey($Arch)) {
+  $failures += "$candidateVersion has no pinned digest for $Arch"
+  continue
+}
+$expected = $Digests[$candidateVersion][$Arch]
+$asset = "tor-expert-bundle-windows-$slug-$candidateVersion.tar.gz"
+$tmp   = Join-Path ([System.IO.Path]::GetTempPath()) "aether-tor-$candidateVersion"
+New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+$archive = Join-Path $tmp $asset
 $mirrors = @(
-  "https://dist.torproject.org/torbrowser/$Version/$asset",
-  "https://archive.torproject.org/tor-package-archive/torbrowser/$Version/$asset"
+  "https://dist.torproject.org/torbrowser/$candidateVersion/$asset",
+  "https://archive.torproject.org/tor-package-archive/torbrowser/$candidateVersion/$asset"
 )
 
 Write-Host "==> [tor] downloading $asset"
-$fetched  = $false
-$failures = @()
 foreach ($url in $mirrors) {
   foreach ($attempt in 1..3) {
     try {
@@ -101,8 +115,16 @@ foreach ($url in $mirrors) {
   }
   if ($fetched) { break }
 }
+if ($fetched) {
+  if ($candidateVersion -ne $Version) {
+    Write-Host "::warning::[tor] $Version could not be downloaded; using the fallback $candidateVersion"
+  }
+  $Version = $candidateVersion
+  break
+}
+}
 if (-not $fetched) {
-  Skip ("دانلودِ $asset از هیچ آینه‌ای نشد: " + ($failures -join ' | '))
+  Skip ("دانلودِ بستهٔ تور (نه $Version و نه $FallbackVersion) از هیچ آینه‌ای نشد: " + ($failures -join ' | '))
 }
 
 $got = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLower()

@@ -32,7 +32,27 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings";
 const BACKUP_KEY: &str = r"HKCU\Software\Aether\ProxyBackup";
 /// مقصدهایی که هرگز نباید از پروکسی بروند (شبکهٔ محلی و خود لوپ‌بک).
-const BYPASS: &str = "localhost;127.*;10.*;172.16.*;192.168.*;<local>";
+///
+/// 1.6.0 (same version, port of mobile #117 "system apps in per-app bypass"):
+/// public Wi-Fi with a captive portal (hotel, airport, café, university). The
+/// Windows "sign in to network" page and the browsers' own portal checks must
+/// reach the portal on the PHYSICAL network; through the tunnel they fail, because
+/// the portal blocks everything until the login is done. So the bypass now also
+/// covers the whole private 172.16.0.0/12 range (it used to stop at 172.16.*,
+/// although portals commonly sit at 172.17-172.31), link-local 169.254.0.0/16, and
+/// the fixed plain-HTTP connectivity-check hosts of Windows (NCSI), Firefox, Chrome
+/// and Apple, plus neverssl.com, which people open to trigger the portal. Only
+/// these exact hosts - never a wildcard of a content domain such as gstatic.com.
+const BYPASS: &str = concat!(
+    "localhost;127.*;10.*;",
+    "172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;",
+    "172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;",
+    "192.168.*;169.254.*;",
+    "www.msftconnecttest.com;ipv6.msftconnecttest.com;www.msftncsi.com;",
+    "detectportal.firefox.com;connectivitycheck.gstatic.com;captive.apple.com;",
+    "neverssl.com;www.neverssl.com;",
+    "<local>"
+);
 #[derive(Clone, Debug)]
 struct SavedProxy {
     server: Option<String>,
@@ -140,10 +160,18 @@ pub fn disable() -> bool {
     let had_snapshot = snapshot.is_some();
     let ok = match snapshot {
         Some(previous) => {
-            restore_value("ProxyServer", previous.server)
-                && restore_value("ProxyOverride", previous.override_list)
-                && restore_value("ProxyEnable", previous.enable)
-                && restore_value("AutoConfigURL", previous.auto_config)
+            // 1.8.0 (same version): four independent values, four `reg.exe`
+            // processes; run together they cost one process start instead of four
+            // on every disconnect.
+            let (server, override_list, enable, auto_config) =
+                (previous.server, previous.override_list, previous.enable, previous.auto_config);
+            std::thread::scope(|scope| {
+                let a = scope.spawn(move || restore_value("ProxyServer", server));
+                let b = scope.spawn(move || restore_value("ProxyOverride", override_list));
+                let c = scope.spawn(move || restore_value("AutoConfigURL", auto_config));
+                let d = scope.spawn(move || restore_value("ProxyEnable", enable));
+                [a, b, c, d].into_iter().all(|h| h.join().unwrap_or(false))
+            })
         }
         None => {
             // Crash recovery for builds that predate the persistent backup:
@@ -341,5 +369,30 @@ mod tests {
         for needle in ["localhost", "127.*", "<local>"] {
             assert!(BYPASS.contains(needle));
         }
+    }
+
+    /// Captive portal (#117 port): the whole RFC 1918 172.16.0.0/12 range,
+    /// link-local and the OS / browser connectivity checks go direct, and no
+    /// wildcard of a content domain does.
+    #[test]
+    fn bypass_lets_captive_portal_sign_in_reach_the_physical_network() {
+        let entries: Vec<&str> = BYPASS.split(';').collect();
+        for octet in 16..=31 {
+            let range = format!("172.{octet}.*");
+            assert!(entries.contains(&range.as_str()), "{range}");
+        }
+        for host in [
+            "169.254.*",
+            "www.msftconnecttest.com",
+            "www.msftncsi.com",
+            "detectportal.firefox.com",
+            "connectivitycheck.gstatic.com",
+            "captive.apple.com",
+        ] {
+            assert!(entries.contains(&host), "{host}");
+        }
+        assert!(!entries.iter().any(|e| e.contains("gstatic.com") && e.starts_with('*')));
+        assert!(entries.iter().all(|e| !e.is_empty()), "no empty entry");
+        assert_eq!(entries.last(), Some(&"<local>"));
     }
 }

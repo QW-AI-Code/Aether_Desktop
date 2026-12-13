@@ -685,7 +685,25 @@ pub fn self_test(grace_ms: u64) -> SelfTestOutcome {
     // Never report CONNECTED when the leak check failed. The previous build
     // only painted the warning red while still declaring the tunnel healthy.
     // That was the most dangerous part of the bug.
-    let ok = ok && !leak.leaking;
+    //
+    // 1.6.0 (#46): ... but only when the firewall layer was really enforcing.
+    // With Windows Firewall switched off, or another firewall in charge, the
+    // kill-switch rule cannot block UDP at all, so a STUN answer says nothing
+    // about the tunnel - and the old rule refused perfectly healthy sessions.
+    // Such a session now connects, and the WebRTC warning stays visible.
+    let enforced = crate::leakguard::firewall_layer_enforced();
+    if leak.leaking && !enforced && ok {
+        DiagnosticsLog::update_check(
+            C_LEAK,
+            "FAIL",
+            Some("WebRTC exposed: Windows Firewall is off or another firewall is active"),
+        );
+        DiagnosticsLog::w(
+            TAG,
+            "WebRTC / UDP: the firewall layer is not enforcing (Windows Firewall off, another firewall, or no administrator rights). The tunnel itself is healthy, so the connection is kept; a browser can still reveal the real IP over WebRTC until the browser policy applies (restart the browser) or Windows Firewall is turned on.",
+        );
+    }
+    let ok = ok && !(leak.leaking && enforced);
     SelfTestOutcome {
         ok,
         exit,

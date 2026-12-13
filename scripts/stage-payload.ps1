@@ -86,6 +86,20 @@ if (Test-Path (Join-Path $xraySrc 'xray.exe')) {
 }
 # <<< AETHER-APP-PATCH custom-configs-xray
 
+# >>> AETHER-APP-PATCH lantern (1.8.0, same version)
+# Lantern's core (scripts/build-lantern.ps1). Optional: without it only the two
+# Lantern modes report a missing core, so its absence is a note, never an error.
+$lanternSrc = Join-Path $root 'dist-engine/lantern'
+if (Test-Path (Join-Path $lanternSrc 'lantern.exe')) {
+  $lanternOut = Join-Path $out 'engine/lantern'
+  New-Item -ItemType Directory -Force -Path $lanternOut | Out-Null
+  Copy-Item (Join-Path $lanternSrc 'lantern.exe') $lanternOut -Force
+  Write-Host "==> lantern core bundled: engine/lantern/lantern.exe"
+} else {
+  Write-Host "==> NOTE: no dist-engine/lantern - the Lantern modes will report a missing core."
+}
+# <<< AETHER-APP-PATCH lantern
+
 $ptSrc = Join-Path $root 'dist-engine/pt'
 if (Test-Path (Join-Path $ptSrc 'lyrebird.exe')) {
   $ptOut = Join-Path $out 'engine/pt'

@@ -2020,3 +2020,7 @@ svg[fill="currentColor"] { flex-shrink: 0; }
 /* Persian: import/export buttons are right-aligned RTL; English stays LTR. */
 :root[dir="rtl"] .presets__action { direction: rtl; text-align: right; justify-content: flex-start; }
 :root:not([dir="rtl"]) .presets__action { direction: ltr; text-align: left; justify-content: flex-start; }
+
+/* 1.6.0 (#151): MASQUE server name (SNI) list — Settings → Connection */
+.sni-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.field__hint--error { color: var(--aether-error); }
