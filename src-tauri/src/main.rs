@@ -58,6 +58,7 @@ mod provenance;
 mod readiness;
 pub mod presets;
 mod savedialog;
+mod opendialog;
 mod pt;
 mod secret_store;
 mod share;
@@ -288,6 +289,25 @@ async fn preset_export_save(window: tauri::WebviewWindow, app: State<'_, AppStat
         std::fs::write(&path,text.as_bytes()).map_err(|e|format!("Could not save the file: {e}"))?;
         Ok(path.file_name().map(|n|n.to_string_lossy().into_owned()))
     }).await.map_err(|e|e.to_string())?
+}
+
+/// Native "Open" dialog for the Custom configs "Import a file" / "QR code
+/// from an image" buttons — the `<input type="file">` picker they used
+/// before cannot browse real drives in this WebView2 build (see
+/// `opendialog.rs`). `kind` is `"config"` (multi-select, config file types)
+/// or `"qr"` (single image). Returns the chosen paths, or an empty list on
+/// Cancel.
+#[tauri::command]
+async fn cc_pick_open_paths(window: tauri::WebviewWindow, kind: String) -> Result<Vec<String>, String> {
+    let owner = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    let (name, spec, multi): (&str, &str, bool) = match kind.as_str() {
+        "qr" => ("Images", "*.png;*.jpg;*.jpeg;*.webp", false),
+        _ => ("Configs", "*.npvt;*.npvs;*.txt;*.json;*.conf;*.png;*.jpg;*.jpeg;*.webp", true),
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = opendialog::pick_open_paths(owner, name, spec, multi)?;
+        Ok(paths.into_iter().map(|p| p.to_string_lossy().into_owned()).collect())
+    }).await.map_err(|e| e.to_string())?
 }
 
 /// Imports profiles from JSON text. The first imported profile keeps its exact
@@ -1476,6 +1496,7 @@ fn main() {
             preset_action,
             preset_export,
             preset_export_save,
+            cc_pick_open_paths,
             preset_import,
             custom_commands::cc_state,
             custom_commands::cc_tab_save,

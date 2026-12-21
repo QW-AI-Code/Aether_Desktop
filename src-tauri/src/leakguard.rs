@@ -55,7 +55,7 @@ pub const KILL_RULE: &str = "Aether Kill Switch";
 pub const STUN_TURN_PORTS: &str = "3478,3479,5349,5350,19302-19309";
 
 /// نام فایل اجرایی مرورگرها — برای یافتن مسیر کامل از رجیستری App Paths.
-const BROWSER_EXES: [&str; 8] = [
+const BROWSER_EXES: [&str; 12] = [
     "chrome.exe",
     "msedge.exe",
     "firefox.exe",
@@ -64,10 +64,19 @@ const BROWSER_EXES: [&str; 8] = [
     "vivaldi.exe",
     "chromium.exe",
     "browser.exe",
+    // >>> AETHER-APP-FIX gecko-forks-uncovered (1.7.0, same version)
+    // Modern Gecko forks (Zen, LibreWolf, Floorp, Waterfox) are their own
+    // processes, so the UDP-block-by-program rule above and the browser
+    // discovery below both missed them entirely - WebRTC ran unblocked.
+    "zen.exe",
+    "librewolf.exe",
+    "floorp.exe",
+    "waterfox.exe",
+    // <<< AETHER-APP-FIX gecko-forks-uncovered
 ];
 
 /// مسیرهای نصب متعارف — وقتی App Paths چیزی نداشت.
-const BROWSER_PATHS: [&str; 11] = [
+const BROWSER_PATHS: [&str; 15] = [
     r"Google\Chrome\Application\chrome.exe",
     r"Microsoft\Edge\Application\msedge.exe",
     r"Mozilla Firefox\firefox.exe",
@@ -79,6 +88,13 @@ const BROWSER_PATHS: [&str; 11] = [
     r"Opera GX\opera.exe",
     r"Programs\Opera\opera.exe",
     r"Programs\Opera GX\opera.exe",
+    // AETHER-APP-FIX gecko-forks-uncovered: best-effort fallback locations;
+    // push_unique() only keeps a path that actually exists, so a guess that
+    // misses this install just does nothing.
+    r"Zen Browser\zen.exe",
+    r"LibreWolf\librewolf.exe",
+    r"Floorp\floorp.exe",
+    r"Waterfox\waterfox.exe",
 ];
 
 /// کلیدهای سیاستِ خانوادهٔ کرومیوم — همگی همان نام سیاست را می‌فهمند.
@@ -94,7 +110,17 @@ const CHROMIUM_POLICY_KEYS: [&str; 7] = [
 const CHROMIUM_POLICY_NAME: &str = "WebRtcIPHandling";
 const CHROMIUM_POLICY_VALUE: &str = "disable_non_proxied_udp";
 
-const FIREFOX_PREFS_KEY: &str = r"HKCU\Software\Policies\Mozilla\Firefox\Preferences";
+// >>> AETHER-APP-FIX gecko-forks-uncovered (1.7.0, same version)
+// A Gecko fork registers its own policy root under the same
+// `Software\Policies\Mozilla\<Product>\Preferences` shape Firefox uses
+// (confirmed for Zen inside xul.dll) and reads the identical pref name, so a
+// browser outside this list never got `media.peerconnection.ice.proxy_only`
+// and could leak over WebRTC even with the guard "active".
+const GECKO_POLICY_PRODUCTS: [&str; 5] = ["Firefox", "Zen", "LibreWolf", "Floorp", "Waterfox"];
+fn gecko_prefs_key(product: &str) -> String {
+    format!(r"HKCU\Software\Policies\Mozilla\{product}\Preferences")
+}
+// <<< AETHER-APP-FIX gecko-forks-uncovered
 const FIREFOX_PREF_NAME: &str = "media.peerconnection.ice.proxy_only";
 
 /// نشانهٔ «این مقدار را ما گذاشته‌ایم» — بدون آن purge_stale() هرگز به سیاستی
@@ -237,18 +263,24 @@ impl LeakGuard {
             }
         }
 
-        let previous = reg_read(FIREFOX_PREFS_KEY, FIREFOX_PREF_NAME);
-        if previous.as_deref() == Some("0x1") {
-            self.policies += 1;
-        } else if reg_write(FIREFOX_PREFS_KEY, FIREFOX_PREF_NAME, "REG_DWORD", "1") {
-            reg_write(FIREFOX_PREFS_KEY, SENTINEL_NAME, "REG_DWORD", "1");
-            self.policies += 1;
-            self.edits.push(PolicyEdit {
-                key: FIREFOX_PREFS_KEY.to_string(),
-                name: FIREFOX_PREF_NAME.to_string(),
-                kind: "REG_DWORD",
-                previous,
-            });
+        // AETHER-APP-FIX gecko-forks-uncovered: every Gecko fork, not just Firefox.
+        for product in GECKO_POLICY_PRODUCTS {
+            let key = gecko_prefs_key(product);
+            let previous = reg_read(&key, FIREFOX_PREF_NAME);
+            if previous.as_deref() == Some("0x1") {
+                self.policies += 1;
+                continue;
+            }
+            if reg_write(&key, FIREFOX_PREF_NAME, "REG_DWORD", "1") {
+                reg_write(&key, SENTINEL_NAME, "REG_DWORD", "1");
+                self.policies += 1;
+                self.edits.push(PolicyEdit {
+                    key,
+                    name: FIREFOX_PREF_NAME.to_string(),
+                    kind: "REG_DWORD",
+                    previous,
+                });
+            }
         }
     }
 
@@ -336,6 +368,16 @@ impl LeakGuard {
         // ۲.۳ — IPv6 عمومی وقتی تونل فقط IPv4 است: کلاسیک‌ترین نشتی کنار
         // WebRTC. فقط 2000::/3 بسته می‌شود تا link-local و ULA شبکهٔ محلی
         // (کشف چاپگر، mDNS و…) سالم بماند.
+        // >>> AETHER-APP-FIX ipv6-systemwide-outage (1.7.0, same version)
+        // #49: a user whose VPN session got stuck reconnecting (or whose final
+        // failure left this guard engaged a moment too long) reported losing
+        // ALL internet, and only got it back after disabling kill switch AND
+        // IPv6 leak protection both - because this rule, unscoped, was a
+        // system-wide `remoteip=2000::/3` block that has nothing to do with
+        // whether the tunnel itself is up. What actually needs protecting from
+        // a WebRTC/IPv6 leak is a browser process, exactly like the UDP block
+        // in 2.1 above - so this is always scoped to discovered browsers now,
+        // the same way the Tor-pipeline branch already proved was correct.
         if profile.ipv6_protection {
             let args = [
                 "dir=out",
@@ -345,17 +387,14 @@ impl LeakGuard {
                 "profile=any",
                 "enable=yes",
             ];
-            if pt_egress {
-                for exe in discover_browsers() {
-                    let program = exe.to_string_lossy().to_string();
-                    if fw_add(&args, Some(&program)) {
-                        self.rules += 1;
-                    }
+            for exe in discover_browsers() {
+                let program = exe.to_string_lossy().to_string();
+                if fw_add(&args, Some(&program)) {
+                    self.rules += 1;
                 }
-            } else if fw_add(&args, None) {
-                self.rules += 1;
             }
         }
+        // <<< AETHER-APP-FIX ipv6-systemwide-outage
     }
 
     /// Browser-scoped kill-switch: browser traffic can only reach localhost
@@ -389,9 +428,12 @@ impl LeakGuard {
         // remains the fail-closed fallback for the physical adapter.
         // The Wintun route is installed when available; otherwise blocking is
         // the safe fail-closed behavior, never a silent IPv6 leak.
-        // >>> AETHER-APP-FIX pt-egress-not-blocked
-        // همان دلیلِ apply_firewall: در خط لولهٔ تور این قاعده هم اگر
-        // سیستم‌گسترده بسته شود، dialِ IPv6ِ خودِ ترانسپورت را می‌بندد.
+        // >>> AETHER-APP-FIX ipv6-systemwide-outage (1.7.0, same version)
+        // Same reasoning as apply_firewall's 2.3 above, and the same bug
+        // report (#49): a kill-switch rule is meant to survive a reconnect
+        // loop or a session that is stuck, by design - but a system-wide
+        // `remoteip=2000::/3` block surviving that long is what took the
+        // user's whole PC off the internet. Always scope it to browsers.
         if profile.ipv6_protection {
             let args = [
                 "dir=out",
@@ -401,18 +443,14 @@ impl LeakGuard {
                 "profile=any",
                 "enable=yes",
             ];
-            if needs_pluggable_transport_egress(profile) {
-                for exe in discover_browsers() {
-                    let program = exe.to_string_lossy().to_string();
-                    if fw_add_named(KILL_RULE, &args, Some(&program)) {
-                        self.kill_rules += 1;
-                    }
+            for exe in discover_browsers() {
+                let program = exe.to_string_lossy().to_string();
+                if fw_add_named(KILL_RULE, &args, Some(&program)) {
+                    self.kill_rules += 1;
                 }
-            } else if fw_add_named(KILL_RULE, &args, None) {
-                self.kill_rules += 1;
             }
         }
-        // <<< AETHER-APP-FIX pt-egress-not-blocked
+        // <<< AETHER-APP-FIX ipv6-systemwide-outage
     }
 
     /// Transfer ownership without deleting the process-wide rules. This is
@@ -552,10 +590,14 @@ pub fn purge_stale() {
             cleaned += 1;
         }
     }
-    if reg_read(FIREFOX_PREFS_KEY, SENTINEL_NAME).is_some() {
-        reg_delete_value(FIREFOX_PREFS_KEY, FIREFOX_PREF_NAME);
-        reg_delete_value(FIREFOX_PREFS_KEY, SENTINEL_NAME);
-        cleaned += 1;
+    // AETHER-APP-FIX gecko-forks-uncovered: every Gecko fork, not just Firefox.
+    for product in GECKO_POLICY_PRODUCTS {
+        let key = gecko_prefs_key(product);
+        if reg_read(&key, SENTINEL_NAME).is_some() {
+            reg_delete_value(&key, FIREFOX_PREF_NAME);
+            reg_delete_value(&key, SENTINEL_NAME);
+            cleaned += 1;
+        }
     }
     if cleaned > 0 {
         DiagnosticsLog::w(
@@ -751,12 +793,65 @@ pub fn windows_firewall_on() -> Option<bool> {
     }
 }
 
-/// 1.6.0 (#46): only an ENFORCED firewall layer can make a direct STUN answer
-/// mean "our protection failed". Without it (firewall off, another firewall,
-/// no administrator rights) the answer is a WebRTC exposure to warn about, not
-/// proof that the tunnel is broken.
+/// 1.7.0 (#48): is a non-Microsoft firewall/security suite registered in the
+/// Windows Security Center while Windows Firewall itself still reports ON?
+///
+/// That is exactly the host in #48 (ESET): `netsh advfirewall firewall add
+/// rule` succeeds, `windows_firewall_on()` returns `Some(true)`, and the
+/// installed rule has no effect at all in the real packet path because ESET's
+/// own filter is what actually decides. Returns the product's display name,
+/// or `None` when no third party is registered (or the query itself failed -
+/// silence here must never be read as "no other firewall", only as "could not
+/// tell").
+#[cfg(not(windows))]
+pub fn third_party_firewall_product() -> Option<String> {
+    None
+}
+
+#[cfg(windows)]
+pub fn third_party_firewall_product() -> Option<String> {
+    let mut cmd = Command::new(
+        std::path::Path::new(&std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()))
+            .join("System32")
+            .join("WindowsPowerShell")
+            .join("v1.0")
+            .join("powershell.exe"),
+    );
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName FirewallProduct -ErrorAction SilentlyContinue | Select-Object -ExpandProperty displayName) -join ';'",
+    ]);
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.split(';')
+        .map(str::trim)
+        .find(|name| {
+            !name.is_empty()
+                // the built-in Windows Firewall also registers itself here; that
+                // one is not a "third party" takeover.
+                && !name.eq_ignore_ascii_case("Windows Defender Firewall")
+                && !name.eq_ignore_ascii_case("Microsoft Defender Firewall")
+        })
+        .map(str::to_string)
+}
+
+/// 1.6.0 (#46), extended 1.7.0 (#48): only an ENFORCED firewall layer can make
+/// a direct STUN answer mean "our protection failed". Without it (firewall
+/// off, no administrator rights, OR a third-party suite registered in the
+/// Security Center while Windows Firewall still reports ON - #48, ESET) the
+/// answer is a WebRTC exposure to warn about, not proof that the tunnel is
+/// broken: the installed rule exists but is not the layer actually filtering
+/// the packet.
 pub fn firewall_layer_enforced() -> bool {
-    status().firewall_rules > 0 && windows_firewall_on() != Some(false)
+    status().firewall_rules > 0
+        && windows_firewall_on() != Some(false)
+        && third_party_firewall_product().is_none()
 }
 
 fn netsh(args: &[String]) -> bool {

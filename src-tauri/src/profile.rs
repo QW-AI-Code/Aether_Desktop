@@ -597,6 +597,8 @@ pub struct ConnectionProfile {
     pub api_address: String,
     pub api_sni: String,
     pub api_host: String,
+    /// 1.7.0: NAT64 prefix for IPv6-only networks (engine core 2.5.0, `AETHER_NAT64`).
+    pub nat64: String,
     pub masque_sni: String,
     /// 1.6.0 (#151): نام‌های سرور MASQUE که به ترتیب امتحان می‌شوند، هر خط یکی.
     /// خالی = فهرستِ پیش‌فرض (`chatgpt.com` اول). `masque_sni` بالا (تنظیمات
@@ -763,6 +765,7 @@ impl Default for ConnectionProfile {
             api_address: String::new(),
             api_sni: String::new(),
             api_host: String::new(),
+            nat64: String::new(),
             masque_sni: String::new(),
             masque_sni_list: DEFAULT_MASQUE_SNI_LIST.to_string(),
             tls_ciphers: String::new(),
@@ -1443,6 +1446,20 @@ impl ConnectionProfile {
         put("AETHER_API_ADDRESS", safe_opt(&self.api_address, ".-:[]_", 255));
         put("AETHER_API_SNI", safe_opt(&self.api_sni, ".-_", 253));
         put("AETHER_API_HOST", safe_opt(&self.api_host, ".-_", 253));
+        put("AETHER_NAT64", {
+            let v = self.nat64.trim().to_lowercase();
+            let is_v6_prefix = v.ends_with("/96")
+                && v.chars().all(|c| c.is_ascii_digit() || matches!(c, 'a'..='f' | ':' | '/'));
+            if v.is_empty() || v.len() > 80 {
+                None
+            } else if v == "auto" || v == "off" || (v.len() == 2 && v.chars().all(|c| c.is_ascii_lowercase())) {
+                Some(v)
+            } else if is_v6_prefix {
+                Some(v)
+            } else {
+                None
+            }
+        });
         put("AETHER_MASQUE_SNI", safe_opt(&self.masque_sni, ".-_", 253));
         put("AETHER_TLS_CIPHERS", safe_opt(&self.tls_ciphers, "-_:!+", 1024));
         put("AETHER_TLS13_CIPHERS", safe_opt(&self.tls13_ciphers, "_:", 512));

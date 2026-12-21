@@ -1313,6 +1313,18 @@ fn npvt_outbound(p: &Map<String, Value>) -> Option<Map<String, Value>> {
             )
             .ok()?
         }
+        4 => {
+            let u = s("username");
+            let creds = if u.is_empty() { id.clone() } else { format!("{u}:{id}") };
+            socks(&UriParts {
+                user: creds,
+                host: host.clone(),
+                port,
+                query: vec![],
+                name: String::new(),
+            })
+            .ok()?
+        }
         3 => {
             return shadowsocks(&format!(
                 "ss://{}:{}@{}",

@@ -1033,14 +1033,22 @@ export function renderCustomConfigs() {
   const qrInput = root.querySelector('.cc-qr-input')
   let fileDestination = null, qrDestination = null
   // «افزودن کانفیگ» → برگهٔ انتخاب روش (a4 موبایل، بدونِ اسکنِ دوربین).
+  // «وارد کردن فایل» و «کد QR از تصویر» دیالوگِ بومیِ ویندوز را باز می‌کنند
+  // (opendialog.rs) نه ورودیِ HTML را: همان ورودی در این WebView2 روی
+  // درایوهای واقعی باز نمی‌شد (دقیقاً مثل علتِ savedialog.rs برای ذخیره).
+  const pickAndImport = async (kind) => {
+    let paths
+    try { paths = await invoke('cc_pick_open_paths', { kind }) } catch (e) { toast(errorText(e)); return }
+    if (paths && paths.length) importPaths(paths)
+  }
   const openForTab = (id = currentTab) => {
     setTab(id)
     const destination = id.startsWith('user:') ? id : null
     sync()
     openAddMenu({
       text: () => openTextImport(destination),
-      file: () => { fileDestination=destination; fileInput.click() },
-      qr: () => { qrDestination=destination; qrInput.click() },
+      file: () => pickAndImport('config'),
+      qr: () => pickAndImport('qr'),
     })
   }
   root.querySelector('.cc-add').addEventListener('click', () => openForTab())

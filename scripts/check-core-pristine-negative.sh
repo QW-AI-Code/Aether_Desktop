@@ -27,7 +27,7 @@ python3 "$GUARD" >/dev/null 2>&1 || { echo "✗ guard is red on the clean tree";
 printf '\n// tweak\n' >> "$L";                                   expect_red "a modified core source file"
 printf '// >>> AETHER-APP-PATCH x\nfn main(){}\n' > native/aether/aether/build.rs; expect_red "an app-owned file added to the core"
 echo 'pub fn x() {}' > native/aether/aether/src/app_patch.rs;   expect_red "a new source file in the core"
-sed -i 's/^version = "2.4.0"/version = "2.4.1"/' "$T";           expect_red "a different core version"
+sed -i 's/^version = "2.5.0"/version = "2.5.1"/' "$T";           expect_red "a different core version"
 echo "2.2.0" > CORE_VERSION;                                     expect_red "CORE_VERSION out of step with the core"
 # A deleted source file (not covered by upstream's .gitignore) must still be red.
 cp native/aether/aether/src/cli.rs /tmp/p.cli; rm native/aether/aether/src/cli.rs

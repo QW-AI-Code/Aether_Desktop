@@ -692,6 +692,26 @@ pub fn self_test(grace_ms: u64) -> SelfTestOutcome {
     // about the tunnel - and the old rule refused perfectly healthy sessions.
     // Such a session now connects, and the WebRTC warning stays visible.
     let enforced = crate::leakguard::firewall_layer_enforced();
+    // 1.7.0 (#48): one line with the actual evidence instead of only the
+    // verdict, so a report shows *why* the gate did or did not refuse
+    // (rules=0 with Windows Firewall ON used to look identical to a
+    // genuinely enforced layer in every earlier log).
+    if leak.leaking {
+        let rules = crate::leakguard::status().firewall_rules;
+        let wf = match crate::leakguard::windows_firewall_on() {
+            Some(true) => "ON",
+            Some(false) => "OFF",
+            None => "unknown",
+        };
+        let wsc = crate::leakguard::third_party_firewall_product();
+        DiagnosticsLog::i(
+            TAG,
+            &format!(
+                "WebRTC leak gate: rules={rules}, wf={wf}, wsc={} -> enforced={enforced}",
+                wsc.as_deref().unwrap_or("none")
+            ),
+        );
+    }
     if leak.leaking && !enforced && ok {
         DiagnosticsLog::update_check(
             C_LEAK,
@@ -700,7 +720,7 @@ pub fn self_test(grace_ms: u64) -> SelfTestOutcome {
         );
         DiagnosticsLog::w(
             TAG,
-            "WebRTC / UDP: the firewall layer is not enforcing (Windows Firewall off, another firewall, or no administrator rights). The tunnel itself is healthy, so the connection is kept; a browser can still reveal the real IP over WebRTC until the browser policy applies (restart the browser) or Windows Firewall is turned on.",
+            "WebRTC / UDP: the firewall layer is not enforcing (Windows Firewall off, another firewall registered in the Security Center while Windows Firewall still reports ON, or no administrator rights). The tunnel itself is healthy, so the connection is kept; a browser can still reveal the real IP over WebRTC until the browser policy applies (restart the browser) or the firewall layer actually enforces.",
         );
     }
     let ok = ok && !(leak.leaking && enforced);

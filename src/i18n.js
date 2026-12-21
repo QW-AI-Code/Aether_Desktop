@@ -102,6 +102,8 @@ const FA = {
   'The server name the ClientHello of those API calls sends.': 'نام سروری که ClientHello آن فراخوانی‌های API می‌فرستد.',
   'API host': 'هاست API',
   'The HTTP host of those API calls.': 'هاست HTTP آن فراخوانی‌های API.',
+  'NAT64 prefix': 'پیشوند NAT64',
+  'Lets the engine reach IPv4-only services from an IPv6-only network (core 2.5.0). "auto", "off", a two-letter country code, or an explicit /96 prefix. Empty = off.': 'موتور را از شبکهٔ فقط-IPv6 به سرویس‌های IPv4 می‌رساند (هسته 2.5.0). «auto»، «off»، کد دو حرفی کشور، یا پیشوند /96 دستی. خالی = خاموش.',
   'Certificate checks': 'بررسی گواهی',
   'Verify the MASQUE gateway certificate': 'تأیید گواهی دروازهٔ MASQUE',
   'Hold the gateway certificate to the pins the core carries. Always on with Zero Trust.': 'گواهی دروازه با پین‌های همراه هسته سنجیده می‌شود. با Zero Trust همیشه روشن است.',

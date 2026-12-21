@@ -87,7 +87,7 @@ pub fn decode(text: &str) -> R<Decoded> {
         let Some(Value::Object(profile)) = obj.get("v2rayProfile") else { return Err(bad("NPVO1 V2Ray profile missing")) };
         let Value::Object(dp) = substitute(&Value::Object(profile.clone()), 0)? else { unreachable!() };
         let val = |k: &str| prim(dp.get(k));
-        if !matches!(val("configType").parse::<i64>(), Ok(1 | 3 | 5 | 6)) { return Err(bad("unsupported NPVO1 server type")); }
+        if !matches!(val("configType").parse::<i64>(), Ok(1 | 3 | 4 | 5 | 6)) { return Err(bad("unsupported NPVO1 server type")); }
         if val("server").trim().is_empty() || !matches!(val("serverPort").parse::<u32>(), Ok(1..=65535)) { return Err(bad("invalid NPVO1 endpoint")); }
         if val("password").trim().is_empty() { return Err(bad("NPVO1 credentials missing")); }
         if let Some(ty) = obj.get("type") { if prim(Some(ty)) != "V2RAY" { return Err(bad("unsupported NPVO1 server type")); } }

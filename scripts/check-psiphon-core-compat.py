@@ -21,9 +21,12 @@ def require(ok, why):
         raise SystemExit(1)
     print('OK:', why)
 
-require(read('CORE_VERSION').strip() == read('native/aether/CORE_VERSION').strip() == '2.4.0', 'both engine version files are 2.4.0')
-require(re.search(r'^version\s*=\s*"2\.4\.0"', read('native/aether/aether/Cargo.toml'), re.M), 'vendored engine Cargo version is 2.4.0')
-require(json.loads(read('package.json'))['version'] == json.loads(read('src-tauri/tauri.conf.json'))['version'] == '1.6.0', 'desktop version is 1.6.0')
+# 1.7.0: the engine was deliberately re-vendored from 2.4.0 to 2.5.0 (a
+# reviewed, manual update, not a drift this guard needs to forbid), and the
+# desktop version moved with it - both locked expectations move together.
+require(read('CORE_VERSION').strip() == read('native/aether/CORE_VERSION').strip() == '2.5.0', 'both engine version files are 2.5.0')
+require(re.search(r'^version\s*=\s*"2\.5\.0"', read('native/aether/aether/Cargo.toml'), re.M), 'vendored engine Cargo version is 2.5.0')
+require(json.loads(read('package.json'))['version'] == json.loads(read('src-tauri/tauri.conf.json'))['version'] == '1.7.0', 'desktop version is 1.7.0')
 workflow = read('.github/workflows/build.yml')
 script = read('scripts/build-psiphon.ps1')
 engine = read('src-tauri/src/engine.rs')

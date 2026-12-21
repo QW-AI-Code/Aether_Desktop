@@ -816,6 +816,7 @@ const SECTIONS = {
     ${textField(t('API address'), 'apiAddress', p.apiAddress, '203.0.113.5:443', { hint: t('Send the calls to the WARP API to this IP or name instead of the default. Empty = default.') })}
     ${textField(t('API server name (SNI)'), 'apiSni', p.apiSni, 'example.com', { hint: t('The server name the ClientHello of those API calls sends.') })}
     ${textField(t('API host'), 'apiHost', p.apiHost, 'api.cloudflareclient.com', { hint: t('The HTTP host of those API calls.') })}
+    ${textField(t('NAT64 prefix'), 'nat64', p.nat64, 'auto', { hint: t('Lets the engine reach IPv4-only services from an IPv6-only network (core 2.5.0). "auto", "off", a two-letter country code, or an explicit /96 prefix. Empty = off.') })}
     <h3 class="view__subtitle">${t('Certificate checks')}</h3>
     ${toggle(t('Verify the MASQUE gateway certificate'), 'tlsVerify', t('Hold the gateway certificate to the pins the core carries. Always on with Zero Trust.'), !!p.tlsVerify)}
     ${textField(t('Trust anchor IDs'), 'tlsTrustAnchors', p.tlsTrustAnchors, '11129.9.1:11129.9.4', { hint: t('Dotted IDs separated by a colon. Empty = none.') })}

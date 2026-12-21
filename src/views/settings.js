@@ -87,7 +87,12 @@ const GROUPS = [
         id: 'connection', icon: ICON.layers, sections: ['connection'],
         title: 'Connection',
         subtitle: 'Network backend, exit country, protocol and scanning',
-        value: (p) => label(p.backend || 'AETHER'),
+        // 1.7.0: once Custom configs takes over (the switch in its own row is
+        // on), THIS row showed the network backend anyway ('Aether') even
+        // though the chain below is what actually carries the traffic now —
+        // functionally correct, textually stuck. Mirror the same label the
+        // Custom configs row already shows in that case.
+        value: (p) => (customConfigsValue() === t('Off') ? label(p.backend || 'AETHER') : customConfigsValue()),
       },
       {
         id: 'transport', icon: ICON.bolt, sections: ['transport'],
